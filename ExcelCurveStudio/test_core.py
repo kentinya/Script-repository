@@ -138,4 +138,26 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(sig.categories,['OFF','ON'])
         self.assertEqual(sig.y.tolist(),[1,0]*5)
 
+    def test_screenshot_bare_packets(self):
+        raw='38.0,39.0,39.0,39.0,39.0,39.0,38.0,39.0,38.0,39.0'
+        expected=[38,39,39,39,39,39,38,39,38,39]
+        for cell in (raw, '['+raw+']', json.dumps(raw), json.dumps([raw]), '[['+raw+']]', raw.replace(',', '，'), raw.replace(',', ';'), raw.replace(',', '\n'), ','.join(json.dumps(x) for x in raw.split(',')), [raw]):
+            self.assertEqual(parse_cell(cell),(expected,True))
+        self.assertEqual(parse_cell('1,234.5'),([1234.5],False))
+        self.assertEqual(parse_cell('hello, world'),(['hello, world'],False))
+        self.assertEqual(parse_cell('38.0,,39.0'),([38,None,39],True))
+        states='ON,OFF,ON,OFF,ON,OFF,ON,OFF,ON,OFF'
+        self.assertEqual(parse_cell(states),(['ON','OFF']*5,True))
+        t=to_ns('2026-08-04 18:51:30')
+        sig=expand_signal('bms2ncmatempmin',[t,t+10*NS],[raw,raw],hold=True)
+        self.assertIsNone(sig.categories)
+        self.assertEqual(len(sig.t),20)
+        self.assertEqual(sig.y.tolist(),expected*2)
+        self.assertEqual(sig.duplicates,0)
+        self.assertEqual(sig.odd,0)
+        self.assertEqual(sig.value_at(t+6*NS),38)
+        self.assertEqual(sig.delta(t,t+NS),'1')
+        self.assertEqual(sample_row([sig],t+NS),['2026-08-04 18:51:31','39'])
+        self.assertTrue(all(',' not in x for x in numeric_axis(sig.y)[2]))
+
 if __name__=='__main__': unittest.main()

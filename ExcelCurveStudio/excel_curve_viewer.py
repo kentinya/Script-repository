@@ -139,7 +139,7 @@ def compact_text(value,limit=20):
 
 class Studio(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('ExcelCurve Studio 2.6  /  车辆信号分析'); self.resize(1240,760); self.setMinimumSize(800,500)
+        super().__init__(); self.setWindowTitle('ExcelCurve Studio 2.7  /  车辆信号分析'); self.resize(1240,760); self.setMinimumSize(800,500)
         self.theme='dark'; self.path=None; self.df=None; self.signals=[]; self.selected=set(); self.cache={}; self.series=[]; self.axes=[]; self.groups=[]; self.origin=0
         self.snap=np.array([],dtype=np.int64); self.packets=np.array([],dtype=np.int64); self.cursors={'A':None,'B':None}; self.lines={'A':[],'B':[]}; self.points={'A':[],'B':[]}; self.drag=None; self.shades=[]; self.active='A'; self.full_range=None
         self.hover_t=None; self.hover_lines=[]; self.readouts=[]; self.sample_marks=[]; self._drawing=False; self._busy=False; self.y_locked=set(); self._building=True; self.build(); self._building=False; self.apply_theme(); self.placeholder('打开数据文件，开始分析','支持 Excel / CSV，自动展开 10 秒数据包')
@@ -164,7 +164,7 @@ class Studio(QMainWindow):
         return l
     def build(self):
         root=QWidget(); root.setObjectName('workspace'); self.setCentralWidget(root); outer=QVBoxLayout(root); outer.setContentsMargins(8,6,8,4); outer.setSpacing(6)
-        top=QHBoxLayout(); brand=QVBoxLayout(); brand.setSpacing(2); brand.addWidget(self.label('ExcelCurve Studio  2.6','brand')); top.addLayout(brand); top.addStretch(); self.file_label=self.label('尚未加载文件','muted'); self.file_label.setMaximumWidth(180); self.file_label.setMinimumWidth(0); self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); top.addWidget(self.file_label,1)
+        top=QHBoxLayout(); brand=QVBoxLayout(); brand.setSpacing(2); brand.addWidget(self.label('ExcelCurve Studio  2.7','brand')); top.addLayout(brand); top.addStretch(); self.file_label=self.label('尚未加载文件','muted'); self.file_label.setMaximumWidth(180); self.file_label.setMinimumWidth(0); self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); top.addWidget(self.file_label,1)
         self.sidebar_btn=self.button('信号库',self.toggle_sidebar,'',True); self.sidebar_btn.setChecked(True); self.sidebar_btn.setToolTip('F2：显示或隐藏信号库'); top.addWidget(self.sidebar_btn); top.addWidget(self.button('演示',self.demo)); top.addWidget(self.button('＋  打开文件',self.open_file,'primary')); self.theme_btn=self.button('切换浅色',self.toggle_theme); top.addWidget(self.theme_btn); outer.addLayout(top)
         split=QSplitter(Qt.Orientation.Horizontal); self.split=split; split.setChildrenCollapsible(False); outer.addWidget(split,1)
         sidebar,sl=self.panel(); self.sidebar=sidebar; sidebar.setMinimumWidth(190); sidebar.setMaximumWidth(500); split.addWidget(sidebar)
@@ -720,6 +720,9 @@ def main():
         assert window.sample_model.data(window.sample_model.index(5,0))=='B'
         assert window.sample_model.data(window.sample_model.index(5,1))=='2026-12-01 10:00:05'
         assert window.series[0].y[5]==35 and window.series[0].value_at(window.origin+5*NS)==35
+        assert isinstance(window.df.iloc[0]['鼓风机PWM'],str) and not window.df.iloc[0]['鼓风机PWM'].startswith('[')
+        assert window.series[0].categories is None and window.series[0].values[:10]==list(range(30,40))
+        assert window.series[1].values[:10]==['ON']*10 and window.series[2].categories is None
         assert window.table.item(0,2).text()=='35'
         for sec in range(10):
             window.set_cursor_ns('A',window.origin+sec*NS)

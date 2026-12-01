@@ -12,6 +12,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from datetime import datetime
+from packet_parser import decode_sequence
 
 import numpy as np
 import pandas as pd
@@ -22,7 +23,7 @@ from matplotlib.ticker import FuncFormatter, MaxNLocator
 
 NS = 1_000_000_000
 PACK = 10
-MISSING = {'', 'null', 'none', 'nan', 'nat', 'n/a', '<na>'}
+MISSING = {'', 'null', 'none', 'nan', 'nat', 'n/a', '<na>', 'na'}
 COL_ALIASES = {'vin': ('车辆VIN码','VIN码','VIN','车辆VIN'),
                'collect': ('采集时间','采样时间','collection_time','采集时刻'),
                'report': ('上报时间','report_time','上传时间')}
@@ -59,39 +60,17 @@ def atom(v):
 
 
 def parse_cell(v):
-    """Parse numeric/text packets, including quoted and multiline Excel cells."""
-    if isinstance(v, (list,tuple,np.ndarray)): return [atom(x) for x in v], True
-    if is_missing(v): return [None], False
-    if not isinstance(v,str): return [atom(v)], False
-    s=v.strip().lstrip('\ufeff').replace('［','[').replace('］',']')
-    # Some cloud exports encode an array as a JSON string or quote the whole cell.
-    for _ in range(3):
-        if len(s)<2 or s[0]!=s[-1] or s[0] not in "\"'": break
-        inner=None
-        for parser in (json.loads,ast.literal_eval):
-            try:
-                val=parser(s)
-                if isinstance(val,str): inner=val; break
-            except (ValueError,SyntaxError,TypeError): pass
-        inner=(inner if inner is not None else s[1:-1]).strip().replace('［','[').replace('］',']')
-        if not (inner.startswith('[') or inner.startswith('"') or inner.startswith("'")): break
-        s=inner
-    if s.startswith('[') and s.endswith(']'):
-        if not s[1:-1].strip(): return [], True
-        for parser in (json.loads, ast.literal_eval):
-            try:
-                vals=parser(s)
-                if isinstance(vals,(tuple,list)): return [atom(x) for x in vals], True
-            except (ValueError,SyntaxError,TypeError): pass
-        body=s[1:-1].replace('，',',').replace('；',';')
-        if ',' not in body and ';' in body: body=body.replace(';',',')
-        # Preserve commas and empty slots. Newlines in unquoted packets are
-        # formatting whitespace, not new CSV records.
-        if ',' in body: body=body.replace('\r',' ').replace('\n',' ')
-        else: body=re.sub(r'[\r\n]+',',',body.strip())
-        try: vals=next(csv.reader(io.StringIO(body),skipinitialspace=True))
-        except (csv.Error,StopIteration): vals=body.split(',')
+    """Expand both explicit arrays and unbracketed signal packets."""
+    if isinstance(v, (list,tuple,np.ndarray)):
+        vals=list(v)
+        if len(vals)==1 and isinstance(vals[0],str):
+            nested=decode_sequence(vals[0],PACK)
+            if nested is not None: vals=nested
         return [atom(x) for x in vals], True
+    if is_missing(v): return [None], False
+    if isinstance(v,str):
+        vals=decode_sequence(v,PACK)
+        if vals is not None: return [atom(x) for x in vals], True
     return [atom(v)], False
 
 

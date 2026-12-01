@@ -13,7 +13,7 @@ def main():
             temps=[round(12+car*2-i*.6-j*.12,2) for j in range(10)]
             if i==2: temps[3]=None
             states=['ON']*10 if i%2==0 else ['ON']*2+['OFF']*8
-            sheet.append([f'DEMO-VIN-0000000{car+1}',str(t),str(t+timedelta(seconds=13)),str(list(range(30+car*5+i*2,40+car*5+i*2))),'['+','.join(states)+']',json.dumps(temps),{2:'DEFROST',5:'VENT'}.get(i,'AUTO'),18+car,str(list(range(i*3,i*3+10)))])
+            sheet.append([f'DEMO-VIN-0000000{car+1}',str(t),str(t+timedelta(seconds=13)),','.join(str(float(v)) for v in range(30+car*5+i*2,40+car*5+i*2)),','.join(states),json.dumps([','.join('null' if v is None else str(v) for v in temps)]),{2:'DEFROST',5:'VENT'}.get(i,'AUTO'),18+car,str(list(range(i*3,i*3+10)))])
     sheet.freeze_panes='D2'
     book.save(Path(__file__).with_name('demo.xlsx'))
 
