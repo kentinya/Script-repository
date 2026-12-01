@@ -8,7 +8,7 @@ import json
 import math
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from datetime import datetime
 
@@ -127,6 +127,8 @@ class Signal:
     gap: float
     odd: int = 0
     duplicates: int = 0
+    packet_starts: np.ndarray = field(default_factory=lambda: np.empty(0,dtype=np.int64))
+    missing_slots: np.ndarray = field(default_factory=lambda: np.empty(0,dtype=np.int64))
     def value_at(self,t):
         if t is None or not len(self.t): return None
         i=int(np.searchsorted(self.t,t))
@@ -139,7 +141,7 @@ class Signal:
 
 
 def expand_signal(name, times, cells, anchor=0, hold=False, progress=None):
-    data={}; odd=dups=0; has_dense=False
+    data={}; packet_starts=set(); missing_slots=set(); odd=dups=0; has_dense=False
     offset=(0,-(PACK-1),-PACK)[anchor]
     for row,(t,cell) in enumerate(zip(times,cells)):
         if progress is not None and row % 512 == 0: progress(row,len(times))
@@ -151,9 +153,17 @@ def expand_signal(name, times, cells, anchor=0, hold=False, progress=None):
         elif hold:
             vals=vals*PACK; has_dense=True
         start=t+offset*NS if arr or hold else t
+        if arr or hold:
+            packet_starts.add(start)
+            # Preserve the actual time position of missing samples; never
+            # invent a signal value. A malformed short packet retains its
+            # nominal ten-second time slots and is reported as abnormal.
+            for i in range(len(vals),PACK): missing_slots.add(start+i*NS)
         for i,v in enumerate(vals):
-            if v is None: continue
             ti=start+i*NS
+            if v is None:
+                if arr or hold: missing_slots.add(ti)
+                continue
             if ti in data: dups+=1
             data[ti]=v
     if progress is not None: progress(len(times),len(times))
@@ -168,7 +178,7 @@ def expand_signal(name, times, cells, anchor=0, hold=False, progress=None):
                 cats.sort(key=lambda v:order.index(v.upper())); break
         mapping={v:i for i,v in enumerate(cats)}
         y=np.asarray([mapping[v] for v in values],dtype=float)
-    return Signal(name,t,values,y,cats,1.5 if has_dense else 15,odd,dups)
+    return Signal(name,t,values,y,cats,1.5 if has_dense else 15,odd,dups,np.asarray(sorted(packet_starts),dtype=np.int64),np.asarray(sorted(missing_slots.difference(data)),dtype=np.int64))
 
 
 def plot_arrays(sig,origin):
@@ -223,3 +233,24 @@ def axis_labels(ticks):
             if '.' in text: text=text.rstrip('0').rstrip('.')
         labels.append(text)
     return labels
+
+def sample_timeline(signals):
+    """Union of real sample timestamps and explicitly missing packet slots."""
+    parts=[a for sig in signals for a in (sig.t,sig.missing_slots) if len(a)]
+    return np.unique(np.concatenate(parts)) if parts else np.empty(0,dtype=np.int64)
+
+def packet_timeline(signals):
+    parts=[sig.packet_starts for sig in signals if len(sig.packet_starts)]
+    return np.unique(np.concatenate(parts)) if parts else np.empty(0,dtype=np.int64)
+
+def time_tick_step(span, max_ticks=9):
+    """Select whole-second, human-readable tick intervals, never fractions."""
+    target=max(1.,span/max(1,max_ticks-1))
+    choices=(1,2,5,10,15,20,30,60,120,300,600,900,1200,1800,3600,7200,10800,21600,43200,86400,172800,604800)
+    return next((s for s in choices if s>=target),math.ceil(target/86400)*86400)
+
+def nearest_sample(samples,t):
+    if not len(samples): return None
+    i=int(np.searchsorted(samples,t))
+    candidates=samples[max(0,i-1):min(len(samples),i+1)]
+    return int(min(candidates,key=lambda v:abs(int(v)-int(t))))

@@ -10,12 +10,32 @@ from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut, QPalette
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QComboBox,QLineEdit,QListWidget,QListWidgetItem,QVBoxLayout,QHBoxLayout,QSplitter,QScrollArea,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QFileDialog,QMessageBox,QSizePolicy,QButtonGroup,QGridLayout,QDialog,QProgressBar,QMenu,QInputDialog)
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
-from matplotlib.ticker import MaxNLocator, FuncFormatter
+from matplotlib.ticker import MaxNLocator, FuncFormatter, Locator, NullLocator
 from signal_core import *
 
 PALETTES={
  'dark':dict(bg='#10151f',panel='#171e2b',surface='#202a3a',input='#121925',border='#303d50',text='#e4eaf3',muted='#91a0b6',accent='#367bf5',hover='#255ed1',selected='#263b5c',grid='#29384a',chart='#141d2a',a='#ff827b',b='#b39aff',series=['#61a5ff','#49d6aa','#ffc36a','#c0a1ff','#f582ba','#6fd6e7','#d1d86e','#f69980']),
  'light':dict(bg='#f0f3f8',panel='#ffffff',surface='#f3f6fa',input='#f8fafc',border='#dbe3ee',text='#1c293c',muted='#63738b',accent='#2563eb',hover='#1d4ed8',selected='#e4edff',grid='#e3e9f1',chart='#fbfcfe',a='#d13a42',b='#7949c7',series=['#2468d5','#008f75','#b96c13','#8055b8','#c43c82','#087d99','#738216','#b65b42'])}
+
+class SecondsLocator(Locator):
+    """Time-aligned ticks, with every second shown in a ten-second detail."""
+    def __init__(self,origin,detail=False,minor=False):
+        super().__init__(); self.origin=origin; self.detail=detail; self.minor=minor
+    def __call__(self):
+        return self.tick_values(*self.axis.get_view_interval())
+    def tick_values(self,vmin,vmax):
+        lo,hi=sorted((vmin,vmax)); span=hi-lo
+        step=1 if span<=10.01 else time_tick_step(span)
+        if self.minor:
+            if span>60 or step<=1: return []
+            step=1
+        # Align whole-second timestamps to the recorded sampling phase;
+        # longer intervals align to wall-clock boundaries.
+        offset=-(int(self.origin//NS)%step) if step>1 else 0
+        start=math.ceil((lo-offset)/step)*step+offset
+        stop=math.floor((hi-offset)/step)*step+offset
+        if stop<start: return []
+        return self.raise_if_exceeds(np.arange(start,stop+step*.5,step,dtype=float))
 
 class TaskThread(QThread):
     progress=QtSignal(str,int,int)
@@ -81,10 +101,10 @@ def compact_text(value,limit=20):
 
 class Studio(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('ExcelCurve Studio 2.2  /  车辆信号分析'); self.resize(1240,760); self.setMinimumSize(800,500)
+        super().__init__(); self.setWindowTitle('ExcelCurve Studio 2.3  /  车辆信号分析'); self.resize(1240,760); self.setMinimumSize(800,500)
         self.theme='dark'; self.path=None; self.df=None; self.signals=[]; self.selected=set(); self.cache={}; self.series=[]; self.axes=[]; self.groups=[]; self.origin=0
-        self.snap=np.array([],dtype=np.int64); self.cursors={'A':None,'B':None}; self.lines={'A':[],'B':[]}; self.points={'A':[],'B':[]}; self.drag=None; self.shades=[]; self.active='A'; self.full_range=None
-        self.hover_t=None; self.hover_lines=[]; self.readouts=[]; self._drawing=False; self._busy=False; self._building=True; self.build(); self._building=False; self.apply_theme(); self.placeholder('打开数据文件，开始分析','支持 Excel / CSV，自动展开 10 秒数据包')
+        self.snap=np.array([],dtype=np.int64); self.packets=np.array([],dtype=np.int64); self.cursors={'A':None,'B':None}; self.lines={'A':[],'B':[]}; self.points={'A':[],'B':[]}; self.drag=None; self.shades=[]; self.active='A'; self.full_range=None
+        self.hover_t=None; self.hover_lines=[]; self.readouts=[]; self.sample_marks=[]; self._drawing=False; self._busy=False; self._building=True; self.build(); self._building=False; self.apply_theme(); self.placeholder('打开数据文件，开始分析','支持 Excel / CSV，自动展开 10 秒数据包')
         self.shortcut=QShortcut(QKeySequence.StandardKey.Open,self); self.shortcut.activated.connect(self.open_file)
         self.shortcuts=[]
         for key,fn in [('Ctrl+F',self.focus_search),('F2',self.toggle_sidebar),('F3',self.toggle_values),('Left',lambda:self.step_cursor(-1)),('Right',lambda:self.step_cursor(1))]:
@@ -106,7 +126,7 @@ class Studio(QMainWindow):
         return l
     def build(self):
         root=QWidget(); root.setObjectName('workspace'); self.setCentralWidget(root); outer=QVBoxLayout(root); outer.setContentsMargins(8,6,8,4); outer.setSpacing(6)
-        top=QHBoxLayout(); brand=QVBoxLayout(); brand.setSpacing(2); brand.addWidget(self.label('ExcelCurve Studio  2.2','brand')); top.addLayout(brand); top.addStretch(); self.file_label=self.label('尚未加载文件','muted'); self.file_label.setMaximumWidth(180); self.file_label.setMinimumWidth(0); self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); top.addWidget(self.file_label,1)
+        top=QHBoxLayout(); brand=QVBoxLayout(); brand.setSpacing(2); brand.addWidget(self.label('ExcelCurve Studio  2.3','brand')); top.addLayout(brand); top.addStretch(); self.file_label=self.label('尚未加载文件','muted'); self.file_label.setMaximumWidth(180); self.file_label.setMinimumWidth(0); self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); top.addWidget(self.file_label,1)
         self.sidebar_btn=self.button('信号库',self.toggle_sidebar,'',True); self.sidebar_btn.setChecked(True); self.sidebar_btn.setToolTip('F2：显示或隐藏信号库'); top.addWidget(self.sidebar_btn); top.addWidget(self.button('演示',self.demo)); top.addWidget(self.button('＋  打开文件',self.open_file,'primary')); self.theme_btn=self.button('切换浅色',self.toggle_theme); top.addWidget(self.theme_btn); outer.addLayout(top)
         split=QSplitter(Qt.Orientation.Horizontal); self.split=split; split.setChildrenCollapsible(False); outer.addWidget(split,1)
         sidebar,sl=self.panel(); self.sidebar=sidebar; sidebar.setMinimumWidth(190); sidebar.setMaximumWidth(500); split.addWidget(sidebar)
@@ -132,7 +152,9 @@ class Studio(QMainWindow):
         tools=QHBoxLayout(); tools.setSpacing(3); self.a_btn=self.button('光标 A',lambda:self.set_active('A'),'cursorA',True); self.b_btn=self.button('光标 B',self.arm_b,'cursorB',True); self.a_btn.setChecked(True); self.group=QButtonGroup(self); self.group.setExclusive(True); self.group.addButton(self.a_btn); self.group.addButton(self.b_btn)
         for w in [self.a_btn,self.b_btn,self.button('＋ B',self.add_b),self.button('清除',self.clear_cursors)]: tools.addWidget(w)
         tools.addStretch(); self.pan_btn=self.button('平移',self.toggle_pan,'',True); self.zoom_btn=self.button('框选',self.toggle_zoom,'',True); tools.addWidget(self.pan_btn); tools.addWidget(self.zoom_btn); tools.addWidget(self.button('全局',self.reset_view)); tools.addWidget(self.button('导图',self.save_image)); cl.addLayout(tools)
-        self.timebar=self.label('A —    B —    Δt —','timebar'); self.timebar.setToolTip('点击曲线固定光标；移动鼠标预览数据'); cl.addWidget(self.timebar); self.figure=Figure(figsize=(10,5),dpi=100); self.canvas=FigureCanvasQTAgg(self.figure); self.canvas.setFocusPolicy(Qt.FocusPolicy.StrongFocus); self.canvas.setMinimumHeight(140); self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding); self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.Shape.NoFrame); self.scroll.setWidget(self.canvas); cl.addWidget(self.scroll,1)
+        self.timebar=self.label('A —    B —    Δt —','timebar'); self.timebar.setToolTip('点击曲线固定光标；移动鼠标预览数据'); self.timebar.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); timing=QHBoxLayout(); timing.setSpacing(3); timing.addWidget(self.timebar,1); prev=self.button('◀ 1点',lambda:self.step_cursor(-1,True)); prev.setToolTip('移动当前光标到上一个实际采样时间槽'); nxt=self.button('1点 ▶',lambda:self.step_cursor(1,True)); nxt.setToolTip('移动当前光标到下一个实际采样时间槽'); detail=self.button('10秒',self.detail_packet); detail.setToolTip('放大当前光标所在的十秒数据包；每秒一格'); locate=self.button('定位',self.goto_time); locate.setToolTip('输入精确采集时间定位光标');
+        for w in (prev,nxt,detail,locate): timing.addWidget(w)
+        cl.addLayout(timing); self.figure=Figure(figsize=(10,5),dpi=100); self.canvas=FigureCanvasQTAgg(self.figure); self.canvas.setFocusPolicy(Qt.FocusPolicy.StrongFocus); self.canvas.setMinimumHeight(140); self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding); self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.Shape.NoFrame); self.scroll.setWidget(self.canvas); cl.addWidget(self.scroll,1)
         self.nav=NavigationToolbar2QT(self.canvas,chart); self.nav.hide()
         for ev,fn in [('button_press_event',self.press),('motion_notify_event',self.motion),('button_release_event',self.release),('scroll_event',self.zoom),('figure_leave_event',self.leave_plot),('resize_event',self.on_canvas_resize)]: self.canvas.mpl_connect(ev,fn)
         cl.addWidget(self.label('悬停预览 · 点击锁定 · 滚轮缩放 · 右键设置纵轴 · F2 / F3','muted'))
@@ -180,11 +202,41 @@ class Studio(QMainWindow):
             current=self.axes[0].get_xlim()
             if not np.allclose(current,self.full_range,rtol=0,atol=.001): limits=current
         self.draw(limits=limits,limit_origin=self.origin)
-    def step_cursor(self,step):
-        if not len(self.snap) or self.nav.mode: return
-        if isinstance(QApplication.focusWidget(),(QLineEdit,QComboBox,SignalList,QTableWidget)): return
+    def step_cursor(self,step,force=False):
+        if not len(self.snap): return
+        if not force and (self.nav.mode or isinstance(QApplication.focusWidget(),(QLineEdit,QComboBox,SignalList,QTableWidget))): return
+        if force: self.exit_tools()
         t=self.cursors[self.active]; i=0 if t is None else int(np.searchsorted(self.snap,t))+step
-        i=max(0,min(i,len(self.snap)-1)); self.set_cursor(self.active,(int(self.snap[i])-self.origin)/NS)
+        i=max(0,min(i,len(self.snap)-1)); target=int(self.snap[i]); self.set_cursor_ns(self.active,target); self.reveal_cursor(target)
+    def reveal_cursor(self,t):
+        if not self.axes: return
+        x=(int(t)-self.origin)/NS; lo,hi=self.axes[0].get_xlim()
+        if x<lo or x>hi:
+            width=max(1.,hi-lo); self.axes[0].set_xlim(x-width*.5,x+width*.5); self.canvas.draw_idle()
+    def detail_packet(self,*_):
+        if not len(self.snap) or not self.axes: return
+        self.exit_tools(); t=self.cursors[self.active]
+        if t is None: t=self.cursors['A'] if self.cursors['A'] is not None else int(self.snap[0])
+        if len(self.packets):
+            i=max(0,int(np.searchsorted(self.packets,t,side='right'))-1); start=int(self.packets[i])
+            if not start<=t<start+10*NS:
+                start=int(nearest_sample(self.packets,t))
+                t=start
+        else: start=int(t)
+        self.set_cursor_ns(self.active,nearest_sample(self.snap,t))
+        x=(start-self.origin)/NS
+        self.axes[0].set_xlim(x-.38,x+9.38); self.autoscale_visible()
+        self.set_status(f'10秒细节 · {fmt_time(start)} 至 {fmt_time(start+9*NS)} · 每格1秒')
+        self.canvas.draw_idle()
+    def goto_time(self,*_):
+        if not len(self.snap): return
+        current=self.cursors[self.active]
+        text,ok=QInputDialog.getText(self,'精确时间定位','输入采集时间（YYYY-MM-DD HH:MM:SS）',text=fmt_time(current if current is not None else int(self.snap[0])))
+        if not ok: return
+        t=to_ns(text)
+        if t is None: self.error('时间格式无效',ValueError('示例：2026-08-04 18:51:35')); return
+        self.exit_tools(); actual=nearest_sample(self.snap,t); self.set_cursor_ns(self.active,actual); self.reveal_cursor(actual)
+        self.set_status(f'光标 {self.active}：{fmt_time(actual)}'+('（已吸附至最近采样点）' if actual!=t else ''))
     def toggle_theme(self):
         limits=self.axes[0].get_xlim() if self.axes and set(s.name for s in self.series)==self.selected else None; self.theme='light' if self.theme=='dark' else 'dark'; self.apply_theme()
         if self.df is not None: self.draw(limits=limits)
@@ -313,17 +365,19 @@ class Studio(QMainWindow):
                     return result
                 self.cache.update(self.run_task('正在处理信号',parse_task))
             self.series=[self.cache[name] for name in names]
-            self.exit_tools(); self.figure.clear(); self.figure.set_facecolor(p['chart']); self.axes=[]; self.groups=[]; self.lines={'A':[],'B':[]}; self.points={'A':[],'B':[]}; self.shades=[]; self.drag=None; self.hover_t=None; self.hover_lines=[]; self.readouts=[]
-            nonempty=[s for s in self.series if len(s.t)]
-            if not nonempty:
-                self.snap=np.array([],dtype=np.int64); self.cursors={'A':None,'B':None}; self.placeholder('请选择信号' if not names else '当前信号没有有效样本'); self.update_compare(); self.set_status('没有可绘制的有效样本。'); return
-            self.snap=np.unique(np.concatenate([s.t for s in nonempty])); self.origin=int(self.snap[0]); self.cursors={k:self.nearest((t-self.origin)/NS) if t is not None else None for k,t in self.cursors.items()}
+            self.exit_tools(); self.figure.clear(); self.figure.set_facecolor(p['chart']); self.axes=[]; self.groups=[]; self.lines={'A':[],'B':[]}; self.points={'A':[],'B':[]}; self.shades=[]; self.drag=None; self.hover_t=None; self.hover_lines=[]; self.readouts=[]; self.sample_marks=[]
+            self.snap=sample_timeline(self.series); self.packets=packet_timeline(self.series)
+            if not len(self.snap):
+                self.cursors={'A':None,'B':None}; self.placeholder('请选择信号' if not names else '当前信号没有有效样本'); self.update_compare(); self.set_status('没有可绘制的有效样本。'); return
+            self.origin=int(self.snap[0]); self.cursors={k:nearest_sample(self.snap,t) if t is not None else None for k,t in self.cursors.items()}
             numeric=[s for s in self.series if s.categories is None]; self.groups=[[s] for s in self.series] if self.layout.currentIndex()==0 else ([numeric] if numeric else [])+[[s] for s in self.series if s.categories is not None]
-            self.canvas.setMinimumHeight(max(190,145*len(self.groups)+45))
+            self.canvas.setMinimumHeight(max(190,155*len(self.groups)+45))
             for idx,group in enumerate(self.groups):
                 ax=self.figure.add_subplot(len(self.groups),1,idx+1,sharex=self.axes[0] if self.axes else None); self.axes.append(ax); ax.set_facecolor(p['chart']); ax.set_axisbelow(True)
                 for sig in group:
                     color=p['series'][names.index(sig.name)%len(p['series'])]; x,y=plot_arrays(sig,self.origin); ax.plot(x,y,color=color,lw=1.6,label=sig.name,drawstyle='steps-post' if sig.categories is not None else 'default',marker='.' if len(sig.t)<600 else None,markersize=3)
+                    if len(sig.t)>=600:
+                        mark,=ax.plot([],[],linestyle='none',marker='o',ms=3,mec=color,mfc=color,zorder=4); self.sample_marks.append((mark,sig))
                     if sig.categories is not None:
                         step=max(1,math.ceil(len(sig.categories)/4)); inds=list(range(0,len(sig.categories),step));
                         if len(sig.categories)>1 and inds[-1]!=len(sig.categories)-1: inds.append(len(sig.categories)-1)
@@ -332,18 +386,20 @@ class Studio(QMainWindow):
                     name_artist=ax.set_title(group[0].name,loc='left',fontsize=10,color=p['series'][names.index(group[0].name)%len(p['series'])],pad=5,weight='medium'); self.readouts.append((group[0],ax.set_title('',loc='right',fontsize=11,color=p['text'],pad=5,weight='bold'),name_artist))
                 else:
                     leg=ax.legend(loc='upper right',fontsize=8,ncol=min(4,len(group)),facecolor=p['panel'],edgecolor=p['border'],labelcolor=p['text']); leg.set_draggable(True)
-                ax.grid(True,color=p['grid'],lw=.65); ax.spines[['top','right']].set_visible(False)
+                ax.grid(True,color=p['grid'],lw=.65); ax.grid(True,axis='x',which='minor',color=p['grid'],lw=.4,alpha=.55); ax.spines[['top','right']].set_visible(False)
                 for side in ['left','bottom']: ax.spines[side].set_color(p['border'])
                 ax.tick_params(colors=p['muted'],labelsize=9,length=3); hover=ax.axvline(0,color=p['muted'],lw=.9,ls=':',alpha=.75,visible=False,zorder=6); self.hover_lines.append(hover)
                 if group[0].categories is None: self.apply_y_range(ax,group)
-                if idx<len(self.groups)-1: ax.tick_params(labelbottom=False)
-            hi=float((int(self.snap[-1])-self.origin)/NS); margin=max(.5,hi*.015); self.full_range=(-margin,hi+margin);
+                ax.tick_params(axis='x',labelbottom=True,labelsize=8)
+            hi=float((int(self.snap[-1])-self.origin)/NS); margin=.38 if hi<=10 else max(.5,hi*.015); self.full_range=(-margin,hi+margin);
             if limits is not None and limit_origin is not None:
                 shift=(limit_origin-self.origin)/NS; limits=(limits[0]+shift,limits[1]+shift)
             if limits and (limits[1]<self.full_range[0] or limits[0]>self.full_range[1]): limits=None
-            self.axes[0].set_xlim(limits or self.full_range); self.axes[-1].xaxis.set_major_locator(MaxNLocator(nbins=7)); self.axes[-1].xaxis.set_major_formatter(FuncFormatter(self.format_axis)); self.adjust_plot_margins()
+            self.axes[0].set_xlim(limits or self.full_range); self.axes[-1].xaxis.set_major_locator(SecondsLocator(self.origin)); self.axes[-1].xaxis.set_minor_locator(SecondsLocator(self.origin,minor=True)); self.axes[-1].xaxis.set_major_formatter(FuncFormatter(self.format_axis)); self.adjust_plot_margins()
+            for ax in self.axes: ax.callbacks.connect('xlim_changed',self.update_sample_marks)
+            self.update_sample_marks(self.axes[0])
             self.nav.update(); self.nav.push_current(); self.update_cursors(); self.update_compare(); self.canvas.draw_idle()
-            bad=sum(t is None for t in times); odd=sum(s.odd for s in self.series); dup=sum(s.duplicates for s in self.series); self.set_status(f'{len(rows):,} 数据包  ·  {len(self.snap):,} 时间点  ·  {len(self.series)} 信号  |  无效时间 {bad}  ·  非10项数组 {odd}  ·  重叠样本 {dup}  |  本地分析')
+            bad=sum(t is None for t in times); odd=sum(s.odd for s in self.series); dup=sum(s.duplicates for s in self.series); self.set_status(f'{len(rows):,} 数据包  ·  {len(self.snap):,} 采样时间点  ·  {len(self.packets):,} 展开包  ·  {len(self.series)} 信号  |  无效时间 {bad}  ·  非10项数组 {odd}  ·  重叠样本 {dup}  |  本地分析')
         except Exception as e: self.error('绘图失败',e)
         finally: self._drawing=False
     def apply_y_range(self,ax,group,visible=False):
@@ -367,7 +423,7 @@ class Studio(QMainWindow):
         tick_width=max((sum(.64 if ord(c)<128 else 1.05 for c in tick.get_text())*9*dpi/72 for ax in self.axes for tick in ax.get_yticklabels()),default=0)
         left=min(.38,max(.10,(tick_width+20*dpi/100)/width))
         height=max(190,self.canvas.minimumHeight())
-        self.figure.subplots_adjust(left=left,right=.98,top=.94,bottom=min(.18,43/height),hspace=.56)
+        self.figure.subplots_adjust(left=left,right=.98,top=.94,bottom=min(.18,43/height),hspace=.72)
     def autoscale_visible(self,*_):
         for ax,group in zip(self.axes,self.groups): self.apply_y_range(ax,group,True)
         self.adjust_plot_margins(); self.update_readouts(); self.canvas.draw_idle()
@@ -396,12 +452,22 @@ class Studio(QMainWindow):
                 self.error('纵轴范围无效',ValueError('请输入两个有限数值，最小值必须小于最大值。')); return
         else: return
         self.adjust_plot_margins(); self.update_readouts(); self.canvas.draw_idle()
+    def update_sample_marks(self,ax):
+        lo,hi=ax.get_xlim()
+        for mark,sig in self.sample_marks:
+            if hi-lo>60: mark.set_data([],[]); continue
+            left=int(np.searchsorted(sig.t,self.origin+int(lo*NS),side='left')); right=int(np.searchsorted(sig.t,self.origin+int(hi*NS),side='right'))
+            if right-left>500: mark.set_data([],[]); continue
+            mark.set_data((sig.t[left:right]-self.origin)/NS,sig.y[left:right])
     def format_axis(self,x,pos):
-        try: return pd.Timestamp(self.origin+int(round(x*NS)),unit='ns').strftime('%m-%d\n%H:%M:%S')
+        try:
+            t=pd.Timestamp(self.origin+int(round(x*NS)),unit='ns')
+            lo,hi=self.axes[0].get_xlim()
+            return t.strftime('%H:%M:%S' if hi-lo<=120 else '%m-%d\n%H:%M:%S')
         except (ValueError,OverflowError): return ''
     def nearest(self,x):
-        if not len(self.snap) or x is None: return None
-        t=self.origin+int(round(x*NS)); i=int(np.searchsorted(self.snap,t)); candidates=self.snap[max(0,i-1):min(len(self.snap),i+1)]; return int(min(candidates,key=lambda v:abs(int(v)-t)))
+        if x is None or not math.isfinite(x): return None
+        return nearest_sample(self.snap,self.origin+int(round(x*NS)))
     def set_active(self,k):
         self.exit_tools(); self.active=k; (self.a_btn if k=='A' else self.b_btn).setChecked(True)
     def arm_b(self): self.set_active('B')
@@ -439,7 +505,7 @@ class Studio(QMainWindow):
     def zoom(self,e):
         if e.inaxes not in self.axes or e.xdata is None or self.nav.mode: return
         lo,hi=e.inaxes.get_xlim(); factor=.8 if e.step>0 else 1.25; c=e.xdata
-        if (hi-lo)*factor>=.05: e.inaxes.set_xlim(c+(lo-c)*factor,c+(hi-c)*factor); self.canvas.draw_idle()
+        if (hi-lo)*factor>=1.: e.inaxes.set_xlim(c+(lo-c)*factor,c+(hi-c)*factor); self.canvas.draw_idle()
     def exit_tools(self):
         mode=str(self.nav.mode).lower()
         if 'pan' in mode: self.nav.pan()
@@ -457,10 +523,10 @@ class Studio(QMainWindow):
             self.nav.home(); self.axes[0].set_xlim(self.full_range)
             for ax,group in zip(self.axes,self.groups): self.apply_y_range(ax,group)
             self.adjust_plot_margins(); self.canvas.draw_idle()
-    def set_cursor(self,k,x):
-        t=self.nearest(x)
+    def set_cursor(self,k,x): self.set_cursor_ns(k,self.nearest(x))
+    def set_cursor_ns(self,k,t):
         if t is None or self.cursors[k]==t: return
-        self.cursors[k]=t; self.update_cursors(); self.update_compare(); self.canvas.draw_idle()
+        self.cursors[k]=int(t); self.update_cursors(); self.update_compare(); self.canvas.draw_idle()
     def add_b(self):
         if not len(self.snap): return
         if self.cursors['A'] is None: self.cursors['A']=int(self.snap[0])
@@ -557,6 +623,12 @@ def main():
         window.set_cursor('A',0); window.set_cursor('B',5)
         assert window.metric_labels['D'].text()=='5 s'
         assert window.compare_rows()[0][1:]==['30','35','5']
+        window.set_active('A'); window.step_cursor(1,True)
+        assert window.cursors['A']==window.origin+NS and window.compare_rows()[0][1]=='31'
+        window.step_cursor(-1,True); window.detail_packet()
+        assert list(window.axes[-1].xaxis.get_majorticklocs())==list(range(10))
+        assert window.axes[-1].get_xticklabels()[5].get_text()=='10:00:05'
+        window.reset_view()
         window.resize(1024,600); window.show(); app.processEvents(); window.canvas.draw()
         assert window.width()<=1024 and window.height()<=600
         assert 'A 30' in window.readouts[0][1].get_text() and 'B 35' in window.readouts[0][1].get_text()
