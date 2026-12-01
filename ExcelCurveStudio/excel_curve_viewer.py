@@ -139,10 +139,10 @@ def compact_text(value,limit=20):
 
 class Studio(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('ExcelCurve Studio 2.5  /  车辆信号分析'); self.resize(1240,760); self.setMinimumSize(800,500)
+        super().__init__(); self.setWindowTitle('ExcelCurve Studio 2.6  /  车辆信号分析'); self.resize(1240,760); self.setMinimumSize(800,500)
         self.theme='dark'; self.path=None; self.df=None; self.signals=[]; self.selected=set(); self.cache={}; self.series=[]; self.axes=[]; self.groups=[]; self.origin=0
         self.snap=np.array([],dtype=np.int64); self.packets=np.array([],dtype=np.int64); self.cursors={'A':None,'B':None}; self.lines={'A':[],'B':[]}; self.points={'A':[],'B':[]}; self.drag=None; self.shades=[]; self.active='A'; self.full_range=None
-        self.hover_t=None; self.hover_lines=[]; self.readouts=[]; self.sample_marks=[]; self._drawing=False; self._busy=False; self._building=True; self.build(); self._building=False; self.apply_theme(); self.placeholder('打开数据文件，开始分析','支持 Excel / CSV，自动展开 10 秒数据包')
+        self.hover_t=None; self.hover_lines=[]; self.readouts=[]; self.sample_marks=[]; self._drawing=False; self._busy=False; self.y_locked=set(); self._building=True; self.build(); self._building=False; self.apply_theme(); self.placeholder('打开数据文件，开始分析','支持 Excel / CSV，自动展开 10 秒数据包')
         self.shortcut=QShortcut(QKeySequence.StandardKey.Open,self); self.shortcut.activated.connect(self.open_file)
         self.shortcuts=[]
         for key,fn in [('Ctrl+F',self.focus_search),('F2',self.toggle_sidebar),('F3',self.toggle_values),('Left',lambda:self.step_cursor(-1)),('Right',lambda:self.step_cursor(1))]:
@@ -164,7 +164,7 @@ class Studio(QMainWindow):
         return l
     def build(self):
         root=QWidget(); root.setObjectName('workspace'); self.setCentralWidget(root); outer=QVBoxLayout(root); outer.setContentsMargins(8,6,8,4); outer.setSpacing(6)
-        top=QHBoxLayout(); brand=QVBoxLayout(); brand.setSpacing(2); brand.addWidget(self.label('ExcelCurve Studio  2.5','brand')); top.addLayout(brand); top.addStretch(); self.file_label=self.label('尚未加载文件','muted'); self.file_label.setMaximumWidth(180); self.file_label.setMinimumWidth(0); self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); top.addWidget(self.file_label,1)
+        top=QHBoxLayout(); brand=QVBoxLayout(); brand.setSpacing(2); brand.addWidget(self.label('ExcelCurve Studio  2.6','brand')); top.addLayout(brand); top.addStretch(); self.file_label=self.label('尚未加载文件','muted'); self.file_label.setMaximumWidth(180); self.file_label.setMinimumWidth(0); self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); top.addWidget(self.file_label,1)
         self.sidebar_btn=self.button('信号库',self.toggle_sidebar,'',True); self.sidebar_btn.setChecked(True); self.sidebar_btn.setToolTip('F2：显示或隐藏信号库'); top.addWidget(self.sidebar_btn); top.addWidget(self.button('演示',self.demo)); top.addWidget(self.button('＋  打开文件',self.open_file,'primary')); self.theme_btn=self.button('切换浅色',self.toggle_theme); top.addWidget(self.theme_btn); outer.addLayout(top)
         split=QSplitter(Qt.Orientation.Horizontal); self.split=split; split.setChildrenCollapsible(False); outer.addWidget(split,1)
         sidebar,sl=self.panel(); self.sidebar=sidebar; sidebar.setMinimumWidth(190); sidebar.setMaximumWidth(500); split.addWidget(sidebar)
@@ -186,14 +186,14 @@ class Studio(QMainWindow):
         self.count=self.label('已选 0 / 0','muted'); self.count.setWordWrap(True); sl.addWidget(self.count); sl.addWidget(self.button('绘制 / 刷新',self.redraw_selection,'primary'))
         self.redraw_timer=QTimer(self); self.redraw_timer.setSingleShot(True); self.redraw_timer.setInterval(280); self.redraw_timer.timeout.connect(self.redraw_selection)
         work=QSplitter(Qt.Orientation.Vertical); self.work=work; work.setChildrenCollapsible(False); split.addWidget(work); split.setStretchFactor(1,1); split.setSizes([255,985]);
-        chart,cl=self.panel(); work.addWidget(chart); chart.setMinimumHeight(180); ch=QHBoxLayout(); ch.addWidget(self.label('信号趋势','section')); ch.addStretch(); self.layout=self.combo(['独立子图','数值叠加 + 状态独立']); self.layout.setMinimumWidth(135); self.layout.setMaximumWidth(178); self.layout.currentIndexChanged.connect(self.layout_changed); ch.addWidget(self.layout); self.values_btn=self.button('数据表',self.toggle_values,'',True); self.values_btn.setToolTip('F3：展开或隐藏逐秒数据和 A/B 比较表'); ch.addWidget(self.button('Y 自适应',self.autoscale_visible)); ch.addWidget(self.values_btn); cl.addLayout(ch)
+        chart,cl=self.panel(); work.addWidget(chart); chart.setMinimumHeight(180); ch=QHBoxLayout(); ch.addWidget(self.label('信号趋势','section')); ch.addStretch(); self.layout=self.combo(['独立子图','数值叠加 + 状态独立']); self.layout.setMinimumWidth(135); self.layout.setMaximumWidth(178); self.layout.currentIndexChanged.connect(self.layout_changed); ch.addWidget(self.layout); self.values_btn=self.button('数据表',self.toggle_values,'',True); self.values_btn.setToolTip('F3：展开或隐藏逐秒数据和 A/B 比较表'); self.y_btn=self.button('Y 跟随',self.toggle_y_follow,'',True); self.y_btn.setChecked(True); self.y_btn.setToolTip('横轴缩放时，按可见的真实数值自动调整纵轴；右键单条曲线可锁定范围'); ch.addWidget(self.y_btn); ch.addWidget(self.values_btn); cl.addLayout(ch)
         tools=QHBoxLayout(); tools.setSpacing(3); self.a_btn=self.button('光标 A',lambda:self.set_active('A'),'cursorA',True); self.b_btn=self.button('光标 B',self.arm_b,'cursorB',True); self.a_btn.setChecked(True); self.group=QButtonGroup(self); self.group.setExclusive(True); self.group.addButton(self.a_btn); self.group.addButton(self.b_btn)
         for w in [self.a_btn,self.b_btn,self.button('＋ B',self.add_b),self.button('清除',self.clear_cursors)]: tools.addWidget(w)
         tools.addStretch(); self.pan_btn=self.button('平移',self.toggle_pan,'',True); self.zoom_btn=self.button('框选',self.toggle_zoom,'',True); tools.addWidget(self.pan_btn); tools.addWidget(self.zoom_btn); tools.addWidget(self.button('全局',self.reset_view)); tools.addWidget(self.button('导图',self.save_image)); cl.addLayout(tools)
         self.timebar=self.label('A —    B —    Δt —','timebar'); self.timebar.setToolTip('点击曲线固定光标；移动鼠标预览数据'); self.timebar.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); timing=QHBoxLayout(); timing.setSpacing(3); timing.addWidget(self.timebar,1); prev=self.button('◀ 1点',lambda:self.step_cursor(-1,True)); prev.setToolTip('移动当前光标到上一个实际采样时间槽'); nxt=self.button('1点 ▶',lambda:self.step_cursor(1,True)); nxt.setToolTip('移动当前光标到下一个实际采样时间槽'); detail=self.button('10秒',self.detail_packet); detail.setToolTip('放大当前光标所在的十秒数据包；每秒一格'); locate=self.button('定位',self.goto_time); locate.setToolTip('输入精确采集时间定位光标');
         for w in (prev,nxt,detail,locate): timing.addWidget(w)
         cl.addLayout(timing); self.figure=Figure(figsize=(10,5),dpi=100); self.canvas=FigureCanvasQTAgg(self.figure); self.canvas.setFocusPolicy(Qt.FocusPolicy.StrongFocus); self.canvas.setMinimumHeight(140); self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding); self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.Shape.NoFrame); self.scroll.setWidget(self.canvas); cl.addWidget(self.scroll,1)
-        self.nav=NavigationToolbar2QT(self.canvas,chart); self.nav.hide()
+        self.nav=NavigationToolbar2QT(self.canvas,chart); self.nav.hide(); self.y_timer=QTimer(self); self.y_timer.setSingleShot(True); self.y_timer.setInterval(160); self.y_timer.timeout.connect(self.refresh_visible_y)
         for ev,fn in [('button_press_event',self.press),('motion_notify_event',self.motion),('button_release_event',self.release),('scroll_event',self.zoom),('figure_leave_event',self.leave_plot),('resize_event',self.on_canvas_resize)]: self.canvas.mpl_connect(ev,fn)
         cl.addWidget(self.label('悬停预览 · 点击锁定 · 滚轮缩放 · 右键设置纵轴 · F2 / F3','muted'))
         comp,co=self.panel(); self.comp=comp; comp.setMinimumHeight(132); work.addWidget(comp); work.setStretchFactor(0,3); work.setStretchFactor(1,1)
@@ -426,7 +426,7 @@ class Studio(QMainWindow):
         self.cache.clear(); self.cursors={'A':None,'B':None}; self.draw()
     def draw(self,*_,limits=None,limit_origin=None):
         if self.df is None or self._building or self._drawing: return
-        self.redraw_timer.stop(); self._drawing=True
+        self.redraw_timer.stop(); self.y_timer.stop(); self._drawing=True; self.y_locked.clear()
         self.set_status('正在展开信号并绘制…'); QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents); names=[s for s in self.signals if s in self.selected]; p=self.p
         try:
             mask=self.vins==self.vin.currentText(); times=self.times[mask]; rows=self.df.loc[mask,names]; anchor=self.anchor.currentIndex(); hold=self.scalar.currentIndex()==1
@@ -449,7 +449,7 @@ class Studio(QMainWindow):
             numeric=[s for s in self.series if s.categories is None]; self.groups=[[s] for s in self.series] if self.layout.currentIndex()==0 else ([numeric] if numeric else [])+[[s] for s in self.series if s.categories is not None]
             self.canvas.setMinimumHeight(max(190,155*len(self.groups)+45))
             for idx,group in enumerate(self.groups):
-                ax=self.figure.add_subplot(len(self.groups),1,idx+1,sharex=self.axes[0] if self.axes else None); self.axes.append(ax); ax.set_facecolor(p['chart']); ax.set_axisbelow(True)
+                ax=self.figure.add_subplot(len(self.groups),1,idx+1,sharex=self.axes[0] if self.axes else None); self.axes.append(ax); ax.set_facecolor(p['chart']); ax.set_yscale('linear'); ax.set_axisbelow(True)
                 for sig in group:
                     color=p['series'][names.index(sig.name)%len(p['series'])]; x,y=plot_arrays(sig,self.origin); ax.plot(x,y,color=color,lw=1.6,label=sig.name,drawstyle='steps-post' if sig.categories is not None else 'default',marker='.' if len(sig.t)<600 else None,markersize=3)
                     if len(sig.t)>=600:
@@ -471,10 +471,13 @@ class Studio(QMainWindow):
                 shift=(limit_origin-self.origin)/NS; limits=(limits[0]+shift,limits[1]+shift)
             if limits and (limits[1]<self.full_range[0] or limits[0]>self.full_range[1]): limits=None
             self.axes[0].set_xlim(limits or self.full_range); self.axes[-1].xaxis.set_major_locator(SecondsLocator(self.origin)); self.axes[-1].xaxis.set_minor_locator(SecondsLocator(self.origin,minor=True)); self.axes[-1].xaxis.set_major_formatter(FuncFormatter(self.format_axis)); self.adjust_plot_margins()
-            for ax in self.axes: ax.callbacks.connect('xlim_changed',self.update_sample_marks)
+            for ax in self.axes: ax.callbacks.connect('xlim_changed',self.on_x_range_changed)
             self.update_sample_marks(self.axes[0])
+            if self.y_btn.isChecked() and limits is not None:
+                for ax,group in zip(self.axes,self.groups): self.apply_y_range(ax,group,True)
+                self.adjust_plot_margins()
             self.nav.update(); self.nav.push_current(); self.update_cursors(); self.update_compare(); self.follow_sample_cursor(); self.canvas.draw_idle()
-            bad=sum(t is None for t in times); odd=sum(s.odd for s in self.series); dup=sum(s.duplicates for s in self.series); self.set_status(f'{len(rows):,} 数据包  ·  {len(self.snap):,} 采样时间点  ·  {len(self.packets):,} 展开包  ·  {len(self.series)} 信号  |  无效时间 {bad}  ·  非10项数组 {odd}  ·  重叠样本 {dup}  |  本地分析')
+            bad=sum(t is None for t in times); odd=sum(s.odd for s in self.series); dup=sum(s.duplicates for s in self.series); mixed=sum(s.text_count for s in self.series); self.set_status(f'{len(rows):,} 数据包  ·  {len(self.snap):,} 采样时间点  ·  {len(self.packets):,} 展开包  ·  {len(self.series)} 信号  |  无效时间 {bad}  ·  非10项数组 {odd}  ·  重叠样本 {dup}  ·  数值信号中文本点 {mixed}（断线，表格保留）  |  本地分析')
         except Exception as e: self.error('绘图失败',e)
         finally: self._drawing=False
     def apply_y_range(self,ax,group,visible=False):
@@ -499,7 +502,19 @@ class Studio(QMainWindow):
         left=min(.38,max(.10,(tick_width+20*dpi/100)/width))
         height=max(190,self.canvas.minimumHeight())
         self.figure.subplots_adjust(left=left,right=.98,top=.94,bottom=min(.18,43/height),hspace=.72)
+    def on_x_range_changed(self,ax):
+        self.update_sample_marks(ax)
+        if self.y_btn.isChecked() and not self._drawing: self.y_timer.start()
+    def toggle_y_follow(self,*_):
+        if self.y_btn.isChecked(): self.autoscale_visible()
+        else: self.y_timer.stop(); self.set_status('Y轴跟随已关闭，当前纵轴范围保持不变')
+    def refresh_visible_y(self):
+        if self._drawing or not self.axes or not self.y_btn.isChecked(): return
+        for ax,group in zip(self.axes,self.groups):
+            if ax not in self.y_locked: self.apply_y_range(ax,group,True)
+        self.adjust_plot_margins(); self.update_readouts(); self.canvas.draw_idle()
     def autoscale_visible(self,*_):
+        self.y_locked.clear()
         for ax,group in zip(self.axes,self.groups): self.apply_y_range(ax,group,True)
         self.adjust_plot_margins(); self.update_readouts(); self.canvas.draw_idle()
         if self.axes: self.set_status('纵轴已按当前可见时间范围自适应')
@@ -510,8 +525,8 @@ class Studio(QMainWindow):
         menu=QMenu(self); visible=menu.addAction('Y轴：适应当前时间范围'); full=menu.addAction('Y轴：适应全部数据'); manual=menu.addAction('Y轴：手动输入范围…')
         from PySide6.QtGui import QCursor
         chosen=menu.exec(QCursor.pos())
-        if chosen==visible: self.apply_y_range(ax,group,True)
-        elif chosen==full: self.apply_y_range(ax,group)
+        if chosen==visible: self.y_locked.discard(ax); self.apply_y_range(ax,group,True)
+        elif chosen==full: self.y_locked.add(ax); self.apply_y_range(ax,group)
         elif chosen==manual:
             lo,hi=ax.get_ylim()
             value,ok=QInputDialog.getText(self,'设置纵轴','输入最小值, 最大值',text=f'{lo:.10g}, {hi:.10g}')
@@ -520,7 +535,7 @@ class Studio(QMainWindow):
                 vals=re.split(r'[,，\s]+',value.strip()); low,high=map(float,vals)
                 if not (math.isfinite(low) and math.isfinite(high) and low<high): raise ValueError()
                 limits,ticks,labels=manual_axis(low,high)
-                ax.set_yticks(ticks,labels); ax.set_ylim(*limits); ax.set_autoscaley_on(False)
+                ax.set_yticks(ticks,labels); ax.set_ylim(*limits); ax.set_autoscaley_on(False); self.y_locked.add(ax)
             except ValueError:
                 self.error('纵轴范围无效',ValueError('请输入两个有限数值，最小值必须小于最大值。')); return
         else: return
@@ -593,7 +608,7 @@ class Studio(QMainWindow):
     def reset_view(self):
         self.exit_tools()
         if self.axes and self.full_range:
-            self.nav.home(); self.axes[0].set_xlim(self.full_range)
+            self.nav.home(); self.axes[0].set_xlim(self.full_range); self.y_timer.stop(); self.y_locked.clear()
             for ax,group in zip(self.axes,self.groups): self.apply_y_range(ax,group)
             self.adjust_plot_margins(); self.canvas.draw_idle()
     def set_cursor(self,k,x): self.set_cursor_ns(k,self.nearest(x))
@@ -623,7 +638,7 @@ class Studio(QMainWindow):
             else:
                 for line,label in self.lines[k]: line.set_xdata([x,x]); label.set_x(x)
             for pt,sig in self.points[k]:
-                i=int(np.searchsorted(sig.t,t)); pt.set_data([x],[sig.y[i]]) if i<len(sig.t) and sig.t[i]==t else pt.set_data([],[])
+                i=int(np.searchsorted(sig.t,t)); pt.set_data([x],[sig.y[i]]) if i<len(sig.t) and sig.t[i]==t and np.isfinite(sig.y[i]) else pt.set_data([],[])
         for shade in self.shades: shade.remove()
         self.shades=[]; a,b=self.cursors['A'],self.cursors['B']
         if a is not None and b is not None:

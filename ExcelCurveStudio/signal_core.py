@@ -8,6 +8,7 @@ import json
 import math
 import re
 import sys
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from datetime import datetime
@@ -48,7 +49,9 @@ def atom(v):
     if len(s)>=2 and s[0]==s[-1] and s[0] in "\"'": s=s[1:-1].strip()
     if s.lower() in MISSING: return None
     try:
-        n=float(s)
+        normalized=unicodedata.normalize('NFKC',s).replace('−','-').strip()
+        if re.fullmatch(r'[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?',normalized): normalized=normalized.replace(',','')
+        n=float(normalized)
         if math.isfinite(n): return n
         if s.lower() in {'inf','-inf','+inf','infinity','-infinity','+infinity'}: return None
     except ValueError: pass
@@ -151,10 +154,13 @@ class Signal:
         if t is None or not len(self.t): return None
         i=int(np.searchsorted(self.t,t))
         return self.values[i] if i<len(self.t) and self.t[i]==t else None
+    @property
+    def text_count(self):
+        return int(np.count_nonzero(~np.isfinite(self.y))) if self.categories is None else 0
     def delta(self,a,b):
         va,vb=self.value_at(a),self.value_at(b)
         if va is None or vb is None: return '—'
-        if self.categories is None: return fmt(vb-va)
+        if isinstance(va,(int,float)) and isinstance(vb,(int,float)): return fmt(vb-va)
         return '未变化' if va==vb else f'{fmt(va)} → {fmt(vb)}'
 
 
@@ -187,10 +193,13 @@ def expand_signal(name, times, cells, anchor=0, hold=False, progress=None):
     if progress is not None: progress(len(times),len(times))
     times_sorted=sorted(data)
     t=np.array(times_sorted,dtype=np.int64); values=[data[x] for x in times_sorted]
-    if all(isinstance(v,(float,int)) for v in values):
-        cats=None; y=np.asarray(values,dtype=float)
+    # Never map physical numeric values to first-occurrence category indices.
+    # A single textual status/fault value must not reorder a whole numeric axis.
+    if not values or any(isinstance(v,(float,int)) for v in values):
+        cats=None
+        y=np.fromiter((float(v) if isinstance(v,(float,int)) else np.nan for v in values),dtype=float,count=len(values))
     else:
-        cats=list(dict.fromkeys(values))
+        cats=sorted(set(values),key=lambda v:(str(v).casefold(),str(v)))
         for order in (('OFF','ON'),('FALSE','TRUE'),('DISABLED','ENABLED')):
             if all(isinstance(v,str) and v.upper() in order for v in cats):
                 cats.sort(key=lambda v:order.index(v.upper())); break
@@ -224,7 +233,7 @@ def numeric_axis(values):
     integral=bool(np.all(y==np.rint(y)))
     span=hi-lo
     pad=(max(1.,abs(lo)*.03) if integral else max(abs(lo)*.03,.000001)) if span==0 else span*.08
-    if integral: pad=max(1.,pad)
+    if integral and span>=1: pad=max(.1,pad)
     lower,upper=lo-pad,hi+pad
     if lo>=0 and lower<0: lower=0.
     if upper<=lower: upper=lower+1.

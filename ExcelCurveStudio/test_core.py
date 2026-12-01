@@ -116,4 +116,26 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(limits,(3,37))
         self.assertTrue(np.allclose(np.diff(ticks),8.5))
 
+    def test_numeric_with_text_never_becomes_category(self):
+        t=to_ns('2026-08-04 18:51:30')
+        sig=expand_signal('temp',[t],['[10,40,20,INVALID,60,30,50,25,15,0]'])
+        self.assertIsNone(sig.categories)
+        np.testing.assert_allclose(sig.y,[10,40,20,np.nan,60,30,50,25,15,0],equal_nan=True)
+        self.assertEqual(sig.value_at(t+3*NS),'INVALID')
+        self.assertEqual(sig.text_count,1)
+        self.assertEqual(sig.delta(t,t+2*NS),'10')
+        self.assertEqual(sig.delta(t+2*NS,t+3*NS),'20 → INVALID')
+        self.assertEqual(sample_row([sig],t+3*NS)[1],'INVALID')
+        limits,ticks,labels=numeric_axis(sig.y)
+        self.assertTrue(all(b>a for a,b in zip(ticks,ticks[1:])))
+        self.assertTrue(all(float(b)>float(a) for a,b in zip(labels,labels[1:])))
+        self.assertEqual(atom('１２．５'),12.5)
+        self.assertEqual(atom('−3.5'),-3.5)
+        self.assertEqual(atom('1,234.5'),1234.5)
+    def test_state_only_uses_discrete_axis(self):
+        t=to_ns('2026-08-04 18:51:30')
+        sig=expand_signal('state',[t],['[ON,OFF,ON,OFF,ON,OFF,ON,OFF,ON,OFF]'])
+        self.assertEqual(sig.categories,['OFF','ON'])
+        self.assertEqual(sig.y.tolist(),[1,0]*5)
+
 if __name__=='__main__': unittest.main()
