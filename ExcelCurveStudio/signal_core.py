@@ -215,27 +215,33 @@ def choose_font():
     matplotlib.rcParams['axes.unicode_minus']=False
 
 def numeric_axis(values):
-    """Return readable absolute-value ticks and a stable, padded axis range."""
-    from matplotlib.ticker import MaxNLocator
+    """Use complete equal-width tick intervals; never clip outer grid cells."""
     y=np.asarray(values,dtype=float); y=y[np.isfinite(y)]
     if not len(y): return (-1.,1.),[-1.,0.,1.],['-1','0','1']
     lo,hi=float(y.min()),float(y.max())
     if lo>=0 and hi<=1 and np.all((y==0)|(y==1)):
-        return (-.15,1.15),[0.,1.],['0','1']
+        return (-.5,1.5),[0.,1.],['0','1']
     integral=bool(np.all(y==np.rint(y)))
     span=hi-lo
-    if span==0:
-        pad=max(1.,abs(lo)*.03) if integral else max(abs(lo)*.03,.000001)
-    else:
-        pad=span*.08
+    pad=(max(1.,abs(lo)*.03) if integral else max(abs(lo)*.03,.000001)) if span==0 else span*.08
+    if integral: pad=max(1.,pad)
     lower,upper=lo-pad,hi+pad
     if lo>=0 and lower<0: lower=0.
     if upper<=lower: upper=lower+1.
-    locator=MaxNLocator(nbins=3,steps=[1,2,2.5,5,10],integer=integral,min_n_ticks=2)
+    # MaxNLocator provides nice, uniform ticks including BOTH outer bounds.
+    # The former implementation removed those bounds, leaving short end cells.
+    locator=MaxNLocator(nbins=4,steps=[1,2,2.5,5,10],integer=integral,min_n_ticks=2)
     ticks=np.asarray(locator.tick_values(lower,upper),dtype=float)
-    ticks=ticks[(ticks>=lower-abs(upper-lower)*1e-9)&(ticks<=upper+abs(upper-lower)*1e-9)]
-    if len(ticks)<2: ticks=np.linspace(lower,upper,3)
-    return (lower,upper),list(ticks),axis_labels(ticks)
+    if lo>=0 and ticks[0]<0 and lower==0: ticks=ticks[ticks>=0]
+    ticks=np.unique(ticks[np.isfinite(ticks)])
+    if len(ticks)<2 or ticks[0]>lo or ticks[-1]<hi: ticks=np.linspace(lower,upper,3)
+    limits=(float(ticks[0]),float(ticks[-1]))
+    return limits,list(ticks),axis_labels(ticks)
+
+def manual_axis(low,high):
+    """Respect exact user bounds, divide the entire range into equal intervals."""
+    ticks=np.linspace(low,high,5)
+    return (low,high),list(ticks),axis_labels(ticks)
 
 def axis_labels(ticks):
     ticks=np.asarray(ticks,dtype=float)
@@ -250,6 +256,7 @@ def axis_labels(ticks):
             text=f'{value:.{decimals}f}'
             if '.' in text: text=text.rstrip('0').rstrip('.')
         labels.append(text)
+    if len(set(labels))!=len(labels): labels=[repr(float(v)) for v in ticks]
     return labels
 
 def sample_timeline(signals):

@@ -66,8 +66,12 @@ class ExpandedSamples(QAbstractTableModel):
             if col==0: return keys
             if col==1: return fmt_time(t)
             return fmt(self.series[col-2].value_at(t))
-        if role==Qt.ItemDataRole.ForegroundRole and keys:
-            return QColor('#e98a85' if keys=='A' else '#b39aff' if keys=='B' else '#58cdb2') if col==0 else None
+        if role==Qt.ItemDataRole.BackgroundRole and keys:
+            dark=QApplication.instance().palette().color(QPalette.ColorRole.Base).lightness()<128
+            return QColor(('#4a2932' if keys=='A' else '#382b53' if keys=='B' else '#1c4a44') if dark else ('#ffe7e7' if keys=='A' else '#eee5ff' if keys=='B' else '#d8f6e8'))
+        if role==Qt.ItemDataRole.ForegroundRole and keys and col==0:
+            dark=QApplication.instance().palette().color(QPalette.ColorRole.Base).lightness()<128
+            return QColor(('#ff9a94' if keys=='A' else '#cdbbff' if keys=='B' else '#79e2c7') if dark else ('#a81d28' if keys=='A' else '#6534ad' if keys=='B' else '#007d62'))
         if role==Qt.ItemDataRole.TextAlignmentRole and col!=1: return int(Qt.AlignmentFlag.AlignCenter)
         return None
 
@@ -135,7 +139,7 @@ def compact_text(value,limit=20):
 
 class Studio(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('ExcelCurve Studio 2.4  /  车辆信号分析'); self.resize(1240,760); self.setMinimumSize(800,500)
+        super().__init__(); self.setWindowTitle('ExcelCurve Studio 2.5  /  车辆信号分析'); self.resize(1240,760); self.setMinimumSize(800,500)
         self.theme='dark'; self.path=None; self.df=None; self.signals=[]; self.selected=set(); self.cache={}; self.series=[]; self.axes=[]; self.groups=[]; self.origin=0
         self.snap=np.array([],dtype=np.int64); self.packets=np.array([],dtype=np.int64); self.cursors={'A':None,'B':None}; self.lines={'A':[],'B':[]}; self.points={'A':[],'B':[]}; self.drag=None; self.shades=[]; self.active='A'; self.full_range=None
         self.hover_t=None; self.hover_lines=[]; self.readouts=[]; self.sample_marks=[]; self._drawing=False; self._busy=False; self._building=True; self.build(); self._building=False; self.apply_theme(); self.placeholder('打开数据文件，开始分析','支持 Excel / CSV，自动展开 10 秒数据包')
@@ -160,7 +164,7 @@ class Studio(QMainWindow):
         return l
     def build(self):
         root=QWidget(); root.setObjectName('workspace'); self.setCentralWidget(root); outer=QVBoxLayout(root); outer.setContentsMargins(8,6,8,4); outer.setSpacing(6)
-        top=QHBoxLayout(); brand=QVBoxLayout(); brand.setSpacing(2); brand.addWidget(self.label('ExcelCurve Studio  2.4','brand')); top.addLayout(brand); top.addStretch(); self.file_label=self.label('尚未加载文件','muted'); self.file_label.setMaximumWidth(180); self.file_label.setMinimumWidth(0); self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); top.addWidget(self.file_label,1)
+        top=QHBoxLayout(); brand=QVBoxLayout(); brand.setSpacing(2); brand.addWidget(self.label('ExcelCurve Studio  2.5','brand')); top.addLayout(brand); top.addStretch(); self.file_label=self.label('尚未加载文件','muted'); self.file_label.setMaximumWidth(180); self.file_label.setMinimumWidth(0); self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); top.addWidget(self.file_label,1)
         self.sidebar_btn=self.button('信号库',self.toggle_sidebar,'',True); self.sidebar_btn.setChecked(True); self.sidebar_btn.setToolTip('F2：显示或隐藏信号库'); top.addWidget(self.sidebar_btn); top.addWidget(self.button('演示',self.demo)); top.addWidget(self.button('＋  打开文件',self.open_file,'primary')); self.theme_btn=self.button('切换浅色',self.toggle_theme); top.addWidget(self.theme_btn); outer.addLayout(top)
         split=QSplitter(Qt.Orientation.Horizontal); self.split=split; split.setChildrenCollapsible(False); outer.addWidget(split,1)
         sidebar,sl=self.panel(); self.sidebar=sidebar; sidebar.setMinimumWidth(190); sidebar.setMaximumWidth(500); split.addWidget(sidebar)
@@ -182,7 +186,7 @@ class Studio(QMainWindow):
         self.count=self.label('已选 0 / 0','muted'); self.count.setWordWrap(True); sl.addWidget(self.count); sl.addWidget(self.button('绘制 / 刷新',self.redraw_selection,'primary'))
         self.redraw_timer=QTimer(self); self.redraw_timer.setSingleShot(True); self.redraw_timer.setInterval(280); self.redraw_timer.timeout.connect(self.redraw_selection)
         work=QSplitter(Qt.Orientation.Vertical); self.work=work; work.setChildrenCollapsible(False); split.addWidget(work); split.setStretchFactor(1,1); split.setSizes([255,985]);
-        chart,cl=self.panel(); work.addWidget(chart); chart.setMinimumHeight(180); ch=QHBoxLayout(); ch.addWidget(self.label('信号趋势','section')); ch.addStretch(); self.layout=self.combo(['独立子图','数值叠加 + 状态独立']); self.layout.setMinimumWidth(135); self.layout.setMaximumWidth(178); self.layout.currentIndexChanged.connect(self.layout_changed); ch.addWidget(self.layout); self.values_btn=self.button('数据表',self.toggle_values,'',True); self.values_btn.setToolTip('F3：展开或隐藏光标数值表'); ch.addWidget(self.button('Y 自适应',self.autoscale_visible)); ch.addWidget(self.values_btn); cl.addLayout(ch)
+        chart,cl=self.panel(); work.addWidget(chart); chart.setMinimumHeight(180); ch=QHBoxLayout(); ch.addWidget(self.label('信号趋势','section')); ch.addStretch(); self.layout=self.combo(['独立子图','数值叠加 + 状态独立']); self.layout.setMinimumWidth(135); self.layout.setMaximumWidth(178); self.layout.currentIndexChanged.connect(self.layout_changed); ch.addWidget(self.layout); self.values_btn=self.button('数据表',self.toggle_values,'',True); self.values_btn.setToolTip('F3：展开或隐藏逐秒数据和 A/B 比较表'); ch.addWidget(self.button('Y 自适应',self.autoscale_visible)); ch.addWidget(self.values_btn); cl.addLayout(ch)
         tools=QHBoxLayout(); tools.setSpacing(3); self.a_btn=self.button('光标 A',lambda:self.set_active('A'),'cursorA',True); self.b_btn=self.button('光标 B',self.arm_b,'cursorB',True); self.a_btn.setChecked(True); self.group=QButtonGroup(self); self.group.setExclusive(True); self.group.addButton(self.a_btn); self.group.addButton(self.b_btn)
         for w in [self.a_btn,self.b_btn,self.button('＋ B',self.add_b),self.button('清除',self.clear_cursors)]: tools.addWidget(w)
         tools.addStretch(); self.pan_btn=self.button('平移',self.toggle_pan,'',True); self.zoom_btn=self.button('框选',self.toggle_zoom,'',True); tools.addWidget(self.pan_btn); tools.addWidget(self.zoom_btn); tools.addWidget(self.button('全局',self.reset_view)); tools.addWidget(self.button('导图',self.save_image)); cl.addLayout(tools)
@@ -257,7 +261,7 @@ class Studio(QMainWindow):
     def set_values_visible(self,shown):
         self.comp.setVisible(shown); self.values_btn.setChecked(shown)
         if shown:
-            height=max(330,self.work.height()); self.work.setSizes([int(height*.60),int(height*.40)]); self.update_compare(); self.follow_sample_cursor()
+            height=max(330,self.work.height()); self.work.setSizes([int(height*.66),int(height*.34)]); self.update_compare(); self.follow_sample_cursor()
     def layout_changed(self,*_):
         if self._building: return
         if self.layout.currentIndex()==1: self.set_values_visible(True); self.show_data_tab(1)
@@ -296,7 +300,7 @@ class Studio(QMainWindow):
         else: start=int(t)
         self.set_cursor_ns(self.active,nearest_sample(self.snap,t))
         x=(start-self.origin)/NS
-        self.axes[0].set_xlim(x-.38,x+9.38); self.autoscale_visible()
+        self.axes[0].set_xlim(x-.38,x+9.38); self.autoscale_visible(); self.show_data_tab(0); self.set_values_visible(True); self.follow_sample_cursor()
         self.set_status(f'10秒细节 · {fmt_time(start)} 至 {fmt_time(start+9*NS)} · 每格1秒')
         self.canvas.draw_idle()
     def goto_time(self,*_):
@@ -381,7 +385,7 @@ class Studio(QMainWindow):
             if len(sheets)>1 and self.settings.isHidden(): self.settings_btn.setChecked(True); self.toggle_settings()
             self.df=df; self.signals=signals; self.vins=vins; self.times=times; self.selected=set(names); self.cache=cache; self.cursors={'A':None,'B':None}
             with QSignalBlocker(self.vin): self.vin.clear(); self.vin.addItems(vin_names)
-            self.file_label.setText(Path(path).name); self.file_label.setToolTip(path); self.only_selected.setChecked(False); self.search.clear(); self.refresh_list(); self.draw()
+            self.file_label.setText(Path(path).name); self.file_label.setToolTip(path); self.only_selected.setChecked(False); self.search.clear(); self.refresh_list(); self.draw(); self.show_data_tab(0); self.set_values_visible(True)
         try: self.run_task('正在加载数据',task,finish)
         except Exception as e:
             # Keep the previous successfully opened file/sheet on a read failure.
@@ -441,6 +445,7 @@ class Studio(QMainWindow):
             if not len(self.snap):
                 self.cursors={'A':None,'B':None}; self.placeholder('请选择信号' if not names else '当前信号没有有效样本'); self.update_compare(); self.set_status('没有可绘制的有效样本。'); return
             self.origin=int(self.snap[0]); self.cursors={k:nearest_sample(self.snap,t) if t is not None else None for k,t in self.cursors.items()}
+            if self.cursors['A'] is None and self.cursors['B'] is None: self.cursors['A']=int(self.snap[0]); self.active='A'; self.a_btn.setChecked(True)
             numeric=[s for s in self.series if s.categories is None]; self.groups=[[s] for s in self.series] if self.layout.currentIndex()==0 else ([numeric] if numeric else [])+[[s] for s in self.series if s.categories is not None]
             self.canvas.setMinimumHeight(max(190,155*len(self.groups)+45))
             for idx,group in enumerate(self.groups):
@@ -450,9 +455,8 @@ class Studio(QMainWindow):
                     if len(sig.t)>=600:
                         mark,=ax.plot([],[],linestyle='none',marker='o',ms=3,mec=color,mfc=color,zorder=4); self.sample_marks.append((mark,sig))
                     if sig.categories is not None:
-                        step=max(1,math.ceil(len(sig.categories)/4)); inds=list(range(0,len(sig.categories),step));
-                        if len(sig.categories)>1 and inds[-1]!=len(sig.categories)-1: inds.append(len(sig.categories)-1)
-                        ax.set_yticks(inds,[compact_text(fmt(sig.categories[i]),14) for i in inds]); ax.set_ylim(-.25,max(.25,len(sig.categories)-.75)); ax.set_autoscaley_on(False)
+                        step=max(1,math.ceil(len(sig.categories)/5)); inds=list(range(0,len(sig.categories),step))
+                        ax.set_yticks(inds,[compact_text(fmt(sig.categories[i]),14) for i in inds]); ax.set_ylim(-.5,max(.5,len(sig.categories)-.5)); ax.set_autoscaley_on(False)
                 if len(group)==1:
                     name_artist=ax.set_title(group[0].name,loc='left',fontsize=10,color=p['series'][names.index(group[0].name)%len(p['series'])],pad=5,weight='medium'); self.readouts.append((group[0],ax.set_title('',loc='right',fontsize=11,color=p['text'],pad=5,weight='bold'),name_artist))
                 else:
@@ -515,10 +519,8 @@ class Studio(QMainWindow):
             try:
                 vals=re.split(r'[,，\s]+',value.strip()); low,high=map(float,vals)
                 if not (math.isfinite(low) and math.isfinite(high) and low<high): raise ValueError()
-                ticks=MaxNLocator(nbins=3,steps=[1,2,2.5,5,10]).tick_values(low,high)
-                ticks=[t for t in ticks if low<=t<=high]
-                if len(ticks)<2: ticks=np.linspace(low,high,3)
-                ax.set_yticks(ticks,axis_labels(ticks)); ax.set_ylim(low,high); ax.set_autoscaley_on(False)
+                limits,ticks,labels=manual_axis(low,high)
+                ax.set_yticks(ticks,labels); ax.set_ylim(*limits); ax.set_autoscaley_on(False)
             except ValueError:
                 self.error('纵轴范围无效',ValueError('请输入两个有限数值，最小值必须小于最大值。')); return
         else: return
@@ -656,7 +658,6 @@ class Studio(QMainWindow):
         a,b=self.cursors['A'],self.cursors['B']; return [[s.name,fmt(s.value_at(a)),fmt(s.value_at(b)),s.delta(a,b)] for s in self.series]
     def update_compare(self):
         a,b=self.cursors['A'],self.cursors['B']; self.metric_labels['A'].setText(fmt_time(a)); self.metric_labels['B'].setText(fmt_time(b)); self.metric_labels['D'].setText(fmt((b-a)/NS)+' s' if a is not None and b is not None else '—'); self.update_readouts(); self.sample_model.set_cursors(self.cursors)
-        if self.comp.isHidden(): return
         rows=self.compare_rows(); self.table.setRowCount(len(rows))
         for i,row in enumerate(rows):
             for j,v in enumerate(row+[fmt(self.series[i].value_at(self.hover_t))]):
@@ -688,6 +689,11 @@ def main():
         assert len(window.snap)==60 and len(window.series)==4 and not window._busy
         assert [x.get_text() for x in window.axes[1].get_yticklabels()]==['OFF','ON']
         assert all(not ax.get_autoscaley_on() for ax in window.axes)
+        assert not window.comp.isHidden() and window.sample_model.rowCount()==60
+        assert window.cursors['A']==window.origin
+        for ax,group in zip(window.axes,window.groups):
+            if group[0].categories is None and not np.all(np.isin(group[0].y,[0,1])):
+                ticks=ax.get_yticks(); assert np.allclose(np.diff(ticks),np.diff(ticks)[0]); assert np.allclose(ax.get_ylim(),[ticks[0],ticks[-1]])
         assert window.run_task('测试进度',lambda progress: (progress('处理样本',1,1),42)[1])==42
         assert not window._busy
         window.autoscale_visible()
@@ -699,6 +705,13 @@ def main():
         assert window.sample_model.data(window.sample_model.index(5,0))=='B'
         assert window.sample_model.data(window.sample_model.index(5,1))=='2026-12-01 10:00:05'
         assert window.series[0].y[5]==35 and window.series[0].value_at(window.origin+5*NS)==35
+        assert window.table.item(0,2).text()=='35'
+        for sec in range(10):
+            window.set_cursor_ns('A',window.origin+sec*NS)
+            assert window.table.item(0,1).text()==str(30+sec)
+            assert window.sample_model.data(window.sample_model.index(sec,2))==str(30+sec)
+            assert window.points['A'][0][0].get_ydata()[0]==30+sec
+        window.set_cursor('A',0)
         assert all('[' not in tick.get_text() for ax in window.axes for tick in ax.get_yticklabels())
         window.set_active('A'); window.step_cursor(1,True)
         assert window.cursors['A']==window.origin+NS and window.compare_rows()[0][1]=='31'

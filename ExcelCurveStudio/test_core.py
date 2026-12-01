@@ -105,4 +105,15 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(b.delta(t,t+5*NS),'ON → OFF')
         self.assertEqual(b.categories,['OFF','ON'])
 
+    def test_equal_y_axis_intervals(self):
+        for values in ([3,37],[17,89],[32,32,32],[32.01,32.02],[1000000.1,1000000.3],[-30,-20],[-1.2,0.3]):
+            limits,ticks,labels=numeric_axis(values)
+            self.assertTrue(np.allclose(np.diff(ticks),np.diff(ticks)[0]))
+            self.assertEqual(limits,(ticks[0],ticks[-1]))
+            self.assertLessEqual(limits[0],min(values)); self.assertGreaterEqual(limits[1],max(values))
+        self.assertEqual(numeric_axis([0,1])[0],(-.5,1.5))
+        limits,ticks,labels=manual_axis(3,37)
+        self.assertEqual(limits,(3,37))
+        self.assertTrue(np.allclose(np.diff(ticks),8.5))
+
 if __name__=='__main__': unittest.main()
