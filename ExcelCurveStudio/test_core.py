@@ -43,4 +43,21 @@ class CoreTests(unittest.TestCase):
         sig=expand_signal('鼓风机PWM',t,rows['鼓风机PWM']); self.assertEqual(len(sig.t),60)
         self.assertEqual(sig.value_at(t[0]+5*NS),35)
 
+    def test_numeric_axis(self):
+        for values in ([32,32,32],[32.01,32.02],[1000000.1,1000000.3],[-30,-20],[-1.2,0.3]):
+            limits,ticks,labels=numeric_axis(values)
+            self.assertLessEqual(limits[0],min(values)); self.assertGreaterEqual(limits[1],max(values))
+            self.assertGreaterEqual(len(ticks),2)
+            self.assertEqual(len(set(labels)),len(labels))
+            self.assertTrue(all('e' not in x.lower() for x in labels))
+            self.assertTrue(all(limits[0]-1e-8<=x<=limits[1]+1e-8 for x in ticks))
+        self.assertEqual(numeric_axis([0,1,0])[2],['0','1'])
+        self.assertEqual(numeric_axis([1,1])[2],['0','1'])
+    def test_progress_and_state_order(self):
+        t=to_ns('2026-08-04 18:51:30'); events=[]
+        sig=expand_signal('state',[t,t+10*NS],['[ON,OFF]','[OFF,ON]'],progress=lambda done,total:events.append((done,total)))
+        self.assertEqual(events[0],(0,2)); self.assertEqual(events[-1],(2,2))
+        self.assertEqual(sig.categories,['OFF','ON'])
+        self.assertEqual(list(sig.y),[1,0,0,1])
+
 if __name__=='__main__': unittest.main()

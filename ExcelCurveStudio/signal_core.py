@@ -138,10 +138,11 @@ class Signal:
         return '未变化' if va==vb else f'{fmt(va)} → {fmt(vb)}'
 
 
-def expand_signal(name, times, cells, anchor=0, hold=False):
+def expand_signal(name, times, cells, anchor=0, hold=False, progress=None):
     data={}; odd=dups=0; has_dense=False
     offset=(0,-(PACK-1),-PACK)[anchor]
-    for t,cell in zip(times,cells):
+    for row,(t,cell) in enumerate(zip(times,cells)):
+        if progress is not None and row % 512 == 0: progress(row,len(times))
         if t is None: continue
         vals,arr=parse_cell(cell)
         if arr:
@@ -155,12 +156,17 @@ def expand_signal(name, times, cells, anchor=0, hold=False):
             ti=start+i*NS
             if ti in data: dups+=1
             data[ti]=v
+    if progress is not None: progress(len(times),len(times))
     times_sorted=sorted(data)
     t=np.array(times_sorted,dtype=np.int64); values=[data[x] for x in times_sorted]
     if all(isinstance(v,(float,int)) for v in values):
         cats=None; y=np.asarray(values,dtype=float)
     else:
-        cats=list(dict.fromkeys(values)); mapping={v:i for i,v in enumerate(cats)}
+        cats=list(dict.fromkeys(values))
+        for order in (('OFF','ON'),('FALSE','TRUE'),('DISABLED','ENABLED')):
+            if all(isinstance(v,str) and v.upper() in order for v in cats):
+                cats.sort(key=lambda v:order.index(v.upper())); break
+        mapping={v:i for i,v in enumerate(cats)}
         y=np.asarray([mapping[v] for v in values],dtype=float)
     return Signal(name,t,values,y,cats,1.5 if has_dense else 15,odd,dups)
 
@@ -179,3 +185,41 @@ def choose_font():
         if n in installed:
             matplotlib.rcParams['font.family']=[n,'DejaVu Sans']; break
     matplotlib.rcParams['axes.unicode_minus']=False
+
+def numeric_axis(values):
+    """Return readable absolute-value ticks and a stable, padded axis range."""
+    from matplotlib.ticker import MaxNLocator
+    y=np.asarray(values,dtype=float); y=y[np.isfinite(y)]
+    if not len(y): return (-1.,1.),[-1.,0.,1.],['-1','0','1']
+    lo,hi=float(y.min()),float(y.max())
+    if lo>=0 and hi<=1 and np.all((y==0)|(y==1)):
+        return (-.15,1.15),[0.,1.],['0','1']
+    integral=bool(np.all(y==np.rint(y)))
+    span=hi-lo
+    if span==0:
+        pad=max(1.,abs(lo)*.03) if integral else max(abs(lo)*.03,.000001)
+    else:
+        pad=span*.08
+    lower,upper=lo-pad,hi+pad
+    if lo>=0 and lower<0: lower=0.
+    if upper<=lower: upper=lower+1.
+    locator=MaxNLocator(nbins=3,steps=[1,2,2.5,5,10],integer=integral,min_n_ticks=2)
+    ticks=np.asarray(locator.tick_values(lower,upper),dtype=float)
+    ticks=ticks[(ticks>=lower-abs(upper-lower)*1e-9)&(ticks<=upper+abs(upper-lower)*1e-9)]
+    if len(ticks)<2: ticks=np.linspace(lower,upper,3)
+    return (lower,upper),list(ticks),axis_labels(ticks)
+
+def axis_labels(ticks):
+    ticks=np.asarray(ticks,dtype=float)
+    diffs=np.abs(np.diff(ticks)); diffs=diffs[diffs>0]
+    step=float(diffs.min()) if len(diffs) else 1.
+    decimals=min(14,max(0,int(-math.floor(math.log10(step)))+1)) if step>0 else 0
+    labels=[]
+    for value in ticks:
+        if abs(value)<step*1e-8: value=0.
+        if (value and abs(value)<1e-8) or abs(value)>=1e12: text=f'{value:.10g}'
+        else:
+            text=f'{value:.{decimals}f}'
+            if '.' in text: text=text.rstrip('0').rstrip('.')
+        labels.append(text)
+    return labels
