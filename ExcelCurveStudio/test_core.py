@@ -87,4 +87,22 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(short.odd,1)
         self.assertIsNone(short.value_at(t+9*NS))
 
+    def test_quoted_and_multiline_packets(self):
+        for cell in ('"[1,2,3,4,5,6,7,8,9,10]"','［1，2，3，4，5，6，7，8，9，10］'):
+            values,arr=parse_cell(cell)
+            self.assertTrue(arr); self.assertEqual(values,list(range(1,11)))
+        states,arr=parse_cell('[ON,ON,ON,ON,ON,\nOFF,OFF,OFF,OFF,OFF]')
+        self.assertTrue(arr); self.assertEqual(states,['ON']*5+['OFF']*5)
+        t=to_ns('2026-08-04 18:51:30')
+        a=expand_signal('numeric',[t],['"[1,2,3,4,5,6,7,8,9,10]"'])
+        b=expand_signal('state',[t],['[ON,ON,ON,ON,ON,\nOFF,OFF,OFF,OFF,OFF]'])
+        for i,stamp in enumerate(sample_timeline([a,b])):
+            self.assertEqual(sample_row([a,b],int(stamp)),[f'2026-08-04 18:51:{30+i:02d}',str(i+1),'ON' if i<5 else 'OFF'])
+            self.assertEqual(a.y[i],i+1)
+            self.assertEqual(a.value_at(stamp),a.y[i])
+            self.assertEqual(b.categories[int(b.y[i])],b.value_at(stamp))
+        self.assertEqual(a.delta(t,t+5*NS),'5')
+        self.assertEqual(b.delta(t,t+5*NS),'ON → OFF')
+        self.assertEqual(b.categories,['OFF','ON'])
+
 if __name__=='__main__': unittest.main()

@@ -56,11 +56,23 @@ def atom(v):
 
 
 def parse_cell(v):
-    """Return (values, is_array), never eval arbitrary code."""
+    """Parse numeric/text packets, including quoted and multiline Excel cells."""
     if isinstance(v, (list,tuple,np.ndarray)): return [atom(x) for x in v], True
     if is_missing(v): return [None], False
     if not isinstance(v,str): return [atom(v)], False
-    s=v.strip().replace('［','[').replace('］',']')
+    s=v.strip().lstrip('\ufeff').replace('［','[').replace('］',']')
+    # Some cloud exports encode an array as a JSON string or quote the whole cell.
+    for _ in range(3):
+        if len(s)<2 or s[0]!=s[-1] or s[0] not in "\"'": break
+        inner=None
+        for parser in (json.loads,ast.literal_eval):
+            try:
+                val=parser(s)
+                if isinstance(val,str): inner=val; break
+            except (ValueError,SyntaxError,TypeError): pass
+        inner=(inner if inner is not None else s[1:-1]).strip().replace('［','[').replace('］',']')
+        if not (inner.startswith('[') or inner.startswith('"') or inner.startswith("'")): break
+        s=inner
     if s.startswith('[') and s.endswith(']'):
         if not s[1:-1].strip(): return [], True
         for parser in (json.loads, ast.literal_eval):
@@ -68,8 +80,14 @@ def parse_cell(v):
                 vals=parser(s)
                 if isinstance(vals,(tuple,list)): return [atom(x) for x in vals], True
             except (ValueError,SyntaxError,TypeError): pass
-        try: vals=next(csv.reader(io.StringIO(s[1:-1].replace('，',',')), skipinitialspace=True))
-        except (csv.Error,StopIteration): vals=s[1:-1].replace('，',',').split(',')
+        body=s[1:-1].replace('，',',').replace('；',';')
+        if ',' not in body and ';' in body: body=body.replace(';',',')
+        # Preserve commas and empty slots. Newlines in unquoted packets are
+        # formatting whitespace, not new CSV records.
+        if ',' in body: body=body.replace('\r',' ').replace('\n',' ')
+        else: body=re.sub(r'[\r\n]+',',',body.strip())
+        try: vals=next(csv.reader(io.StringIO(body),skipinitialspace=True))
+        except (csv.Error,StopIteration): vals=body.split(',')
         return [atom(x) for x in vals], True
     return [atom(v)], False
 
@@ -254,3 +272,7 @@ def nearest_sample(samples,t):
     i=int(np.searchsorted(samples,t))
     candidates=samples[max(0,i-1):min(len(samples),i+1)]
     return int(min(candidates,key=lambda v:abs(int(v)-int(t))))
+
+def sample_row(signals,t):
+    """The same exact timestamp lookup used by cursor readouts and the data grid."""
+    return [fmt_time(t)]+[fmt(sig.value_at(t)) for sig in signals]
