@@ -2,10 +2,11 @@
 """ExcelCurve Studio — local vehicle signal analysis, Python 3.10+."""
 from __future__ import annotations
 import sys
+import re
 from pathlib import Path
 from PySide6.QtCore import Qt, QSignalBlocker, QTimer, QEventLoop
 from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut, QPalette
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QComboBox,QLineEdit,QListWidget,QListWidgetItem,QVBoxLayout,QHBoxLayout,QSplitter,QScrollArea,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QFileDialog,QMessageBox,QSizePolicy,QButtonGroup)
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QComboBox,QLineEdit,QListWidget,QListWidgetItem,QVBoxLayout,QHBoxLayout,QSplitter,QScrollArea,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QFileDialog,QMessageBox,QSizePolicy,QButtonGroup,QGridLayout)
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, FuncFormatter
@@ -15,13 +16,48 @@ PALETTES={
  'dark':dict(bg='#10151f',panel='#171e2b',surface='#202a3a',input='#121925',border='#303d50',text='#e4eaf3',muted='#91a0b6',accent='#367bf5',hover='#255ed1',selected='#263b5c',grid='#29384a',chart='#141d2a',a='#ff827b',b='#b39aff',series=['#61a5ff','#49d6aa','#ffc36a','#c0a1ff','#f582ba','#6fd6e7','#d1d86e','#f69980']),
  'light':dict(bg='#f0f3f8',panel='#ffffff',surface='#f3f6fa',input='#f8fafc',border='#dbe3ee',text='#1c293c',muted='#63738b',accent='#2563eb',hover='#1d4ed8',selected='#e4edff',grid='#e3e9f1',chart='#fbfcfe',a='#d13a42',b='#7949c7',series=['#2468d5','#008f75','#b96c13','#8055b8','#c43c82','#087d99','#738216','#b65b42'])}
 
+class SignalList(QListWidget):
+    """Click anywhere on a row to toggle, with keyboard selection preserved."""
+    def mousePressEvent(self, event):
+        item=self.itemAt(event.position().toPoint())
+        if item is not None and event.button()==Qt.MouseButton.LeftButton:
+            self.setCurrentItem(item)
+            item.setCheckState(Qt.CheckState.Unchecked if item.checkState()==Qt.CheckState.Checked else Qt.CheckState.Checked)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+    def mouseReleaseEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton:
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+    def mouseDoubleClickEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton:
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+    def keyPressEvent(self,event):
+        if event.key() in (Qt.Key.Key_Return,Qt.Key.Key_Enter,Qt.Key.Key_Space) and self.currentItem() is not None:
+            item=self.currentItem()
+            item.setCheckState(Qt.CheckState.Unchecked if item.checkState()==Qt.CheckState.Checked else Qt.CheckState.Checked)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+def compact_text(value,limit=20):
+    text=str(value)
+    return text if len(text)<=limit else text[:limit-1]+'…'
+
 class Studio(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('ExcelCurve Studio  /  车辆信号分析'); self.resize(1440,900); self.setMinimumSize(1040,680)
+        super().__init__(); self.setWindowTitle('ExcelCurve Studio 2.1  /  车辆信号分析'); self.resize(1240,760); self.setMinimumSize(800,500)
         self.theme='dark'; self.path=None; self.df=None; self.signals=[]; self.selected=set(); self.cache={}; self.series=[]; self.axes=[]; self.groups=[]; self.origin=0
         self.snap=np.array([],dtype=np.int64); self.cursors={'A':None,'B':None}; self.lines={'A':[],'B':[]}; self.points={'A':[],'B':[]}; self.drag=None; self.shades=[]; self.active='A'; self.full_range=None
-        self._building=True; self.build(); self._building=False; self.apply_theme(); self.placeholder('打开数据文件，开始分析','支持 Excel / CSV，自动展开 10 秒数据包')
+        self.hover_t=None; self.hover_lines=[]; self.readouts=[]; self._drawing=False; self._building=True; self.build(); self._building=False; self.apply_theme(); self.placeholder('打开数据文件，开始分析','支持 Excel / CSV，自动展开 10 秒数据包')
         self.shortcut=QShortcut(QKeySequence.StandardKey.Open,self); self.shortcut.activated.connect(self.open_file)
+        self.shortcuts=[]
+        for key,fn in [('Ctrl+F',self.focus_search),('F2',self.toggle_sidebar),('F3',self.toggle_values),('Left',lambda:self.step_cursor(-1)),('Right',lambda:self.step_cursor(1))]:
+            shortcut=QShortcut(QKeySequence(key),self); shortcut.activated.connect(fn); self.shortcuts.append(shortcut)
         self.set_status('就绪  ·  数据仅在本地处理')
     @property
     def p(self): return PALETTES[self.theme]
@@ -30,54 +66,99 @@ class Studio(QMainWindow):
     def button(self,s,fn,kind='',check=False):
         w=QPushButton(s); w.setObjectName(kind); w.setCheckable(check); w.clicked.connect(fn); w.setCursor(Qt.CursorShape.PointingHandCursor); return w
     def panel(self):
-        w=QFrame(); w.setObjectName('panel'); l=QVBoxLayout(w); l.setContentsMargins(14,14,14,14); l.setSpacing(10); return w,l
+        w=QFrame(); w.setObjectName('panel'); l=QVBoxLayout(w); l.setContentsMargins(9,8,9,8); l.setSpacing(5); return w,l
     def combo(self,items=()):
-        w=QComboBox(); w.addItems(list(items)); w.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed); return w
+        w=QComboBox(); w.addItems(list(items)); w.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed); w.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon); w.setMinimumContentsLength(8); return w
     def h(self,*widgets):
         l=QHBoxLayout(); l.setSpacing(8)
         for w in widgets: l.addWidget(w)
         return l
     def build(self):
-        root=QWidget(); root.setObjectName('workspace'); self.setCentralWidget(root); outer=QVBoxLayout(root); outer.setContentsMargins(18,12,18,8); outer.setSpacing(12)
-        top=QHBoxLayout(); brand=QVBoxLayout(); brand.setSpacing(2); brand.addWidget(self.label('ExcelCurve  /  STUDIO','brand')); brand.addWidget(self.label('VEHICLE SIGNAL ANALYTICS   ·   车辆信号分析','eyebrow')); top.addLayout(brand); top.addStretch(); self.file_label=self.label('尚未加载文件','muted'); self.file_label.setMaximumWidth(360); top.addWidget(self.file_label); top.addSpacing(8)
-        top.addWidget(self.button('演示数据',self.demo)); top.addWidget(self.button('＋  打开文件',self.open_file,'primary')); self.theme_btn=self.button('切换浅色',self.toggle_theme); top.addWidget(self.theme_btn); outer.addLayout(top)
-        split=QSplitter(Qt.Orientation.Horizontal); split.setChildrenCollapsible(False); outer.addWidget(split,1)
-        sidebar,sl=self.panel(); sidebar.setMinimumWidth(255); sidebar.setMaximumWidth(360); split.addWidget(sidebar)
-        sl.addWidget(self.label('01   数据源','section')); self.sheet=self.combo(); self.vin=self.combo(); self.anchor=self.combo(ANCHORS); self.scalar=self.combo(SCALARS)
-        for label,w in [('工作表',self.sheet),('车辆 VIN',self.vin),('时间基准',self.anchor),('标量处理',self.scalar)]: sl.addWidget(self.label(label,'muted')); sl.addWidget(w)
+        root=QWidget(); root.setObjectName('workspace'); self.setCentralWidget(root); outer=QVBoxLayout(root); outer.setContentsMargins(8,6,8,4); outer.setSpacing(6)
+        top=QHBoxLayout(); brand=QVBoxLayout(); brand.setSpacing(2); brand.addWidget(self.label('ExcelCurve Studio  2.1','brand')); top.addLayout(brand); top.addStretch(); self.file_label=self.label('尚未加载文件','muted'); self.file_label.setMaximumWidth(180); self.file_label.setMinimumWidth(0); self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); top.addWidget(self.file_label,1)
+        self.sidebar_btn=self.button('信号库',self.toggle_sidebar,'',True); self.sidebar_btn.setChecked(True); self.sidebar_btn.setToolTip('F2：显示或隐藏信号库'); top.addWidget(self.sidebar_btn); top.addWidget(self.button('演示',self.demo)); top.addWidget(self.button('＋  打开文件',self.open_file,'primary')); self.theme_btn=self.button('切换浅色',self.toggle_theme); top.addWidget(self.theme_btn); outer.addLayout(top)
+        split=QSplitter(Qt.Orientation.Horizontal); self.split=split; split.setChildrenCollapsible(False); outer.addWidget(split,1)
+        sidebar,sl=self.panel(); self.sidebar=sidebar; sidebar.setMinimumWidth(190); sidebar.setMaximumWidth(500); split.addWidget(sidebar)
+        source_head=QHBoxLayout(); source_head.addWidget(self.label('数据源','section')); source_head.addStretch(); self.settings_btn=self.button('设置 ▸',self.toggle_settings,'',True); source_head.addWidget(self.settings_btn); sl.addLayout(source_head)
+        self.sheet=self.combo(); self.vin=self.combo(); self.anchor=self.combo(ANCHORS); self.scalar=self.combo(SCALARS)
+        sl.addLayout(self.h(self.label('VIN','muted'),self.vin))
+        self.settings=QWidget(); settings=QGridLayout(self.settings); settings.setContentsMargins(0,0,0,0); settings.setSpacing(4)
+        for i,(label,w) in enumerate([('工作表',self.sheet),('时间基准',self.anchor),('标量处理',self.scalar)]):
+            settings.addWidget(self.label(label,'muted'),i,0); settings.addWidget(w,i,1)
+        settings.setColumnStretch(1,1); sl.addWidget(self.settings); self.settings.hide()
         self.anchor.setToolTip('首样本 T～T+9 秒；末样本 T−9～T；包结束 T−10～T−1 秒'); self.scalar.setToolTip('默认仅采集时刻有值，可选择假设整包恒定。')
         self.sheet.currentIndexChanged.connect(self.load_sheet); self.vin.currentIndexChanged.connect(self.changed_settings); self.anchor.currentIndexChanged.connect(self.changed_settings); self.scalar.currentIndexChanged.connect(self.changed_settings)
-        line=QFrame(); line.setObjectName('rule'); line.setFixedHeight(1); sl.addWidget(line); sl.addWidget(self.label('02   信号库','section')); self.search=QLineEdit(); self.search.setPlaceholderText('搜索信号名称…'); self.search.setClearButtonEnabled(True); self.search.textChanged.connect(self.refresh_list); sl.addWidget(self.search)
-        self.lst=QListWidget(); self.lst.setAlternatingRowColors(False); self.lst.itemChanged.connect(self.on_check); sl.addWidget(self.lst,1); sl.addLayout(self.h(self.button('全选可见',self.select_visible),self.button('清空',self.clear_selection))); self.count=self.label('已选 0 / 0','muted'); sl.addWidget(self.count); sl.addWidget(self.button('绘制 / 刷新曲线',self.draw,'primary'))
-        work=QSplitter(Qt.Orientation.Vertical); work.setChildrenCollapsible(False); split.addWidget(work); split.setStretchFactor(1,1); split.setSizes([280,1120]);
-        chart,cl=self.panel(); work.addWidget(chart); chart.setMinimumHeight(260); ch=QHBoxLayout(); ch.addWidget(self.label('03   信号趋势','section')); ch.addStretch(); self.layout=self.combo(['独立子图','数值叠加 + 状态独立']); self.layout.setMaximumWidth(210); self.layout.currentIndexChanged.connect(self.draw); ch.addWidget(self.layout); cl.addLayout(ch)
-        tools=QHBoxLayout(); tools.setSpacing(6); self.a_btn=self.button('光标 A',lambda:self.set_active('A'),'cursorA',True); self.b_btn=self.button('光标 B',self.arm_b,'cursorB',True); self.a_btn.setChecked(True); self.group=QButtonGroup(self); self.group.setExclusive(True); self.group.addButton(self.a_btn); self.group.addButton(self.b_btn)
+        line=QFrame(); line.setObjectName('rule'); line.setFixedHeight(1); sl.addWidget(line)
+        sl.addWidget(self.label('信号库','section'))
+        self.search=QLineEdit(); self.search.setPlaceholderText('搜索信号 / 多关键词'); self.search.setClearButtonEnabled(True); self.search.textChanged.connect(self.refresh_list); self.search.returnPressed.connect(self.toggle_search_result); sl.addWidget(self.search)
+        self.only_selected=self.button('仅看已选',self.refresh_list,'',True); self.auto_btn=self.button('自动绘图',self.auto_changed,'',True); self.auto_btn.setChecked(True); sl.addLayout(self.h(self.only_selected,self.auto_btn))
+        self.lst=SignalList(); self.lst.setAlternatingRowColors(False); self.lst.setUniformItemSizes(True); self.lst.setTextElideMode(Qt.TextElideMode.ElideNone); self.lst.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel); self.lst.itemChanged.connect(self.on_check); sl.addWidget(self.lst,1)
+        sl.addLayout(self.h(self.button('全选结果',self.select_visible),self.button('清空已选',self.clear_selection)))
+        self.count=self.label('已选 0 / 0','muted'); self.count.setWordWrap(True); sl.addWidget(self.count); sl.addWidget(self.button('绘制 / 刷新',self.redraw_selection,'primary'))
+        self.redraw_timer=QTimer(self); self.redraw_timer.setSingleShot(True); self.redraw_timer.setInterval(280); self.redraw_timer.timeout.connect(self.redraw_selection)
+        work=QSplitter(Qt.Orientation.Vertical); self.work=work; work.setChildrenCollapsible(False); split.addWidget(work); split.setStretchFactor(1,1); split.setSizes([255,985]);
+        chart,cl=self.panel(); work.addWidget(chart); chart.setMinimumHeight(180); ch=QHBoxLayout(); ch.addWidget(self.label('信号趋势','section')); ch.addStretch(); self.layout=self.combo(['独立子图','数值叠加 + 状态独立']); self.layout.setMinimumWidth(135); self.layout.setMaximumWidth(178); self.layout.currentIndexChanged.connect(self.layout_changed); ch.addWidget(self.layout); self.values_btn=self.button('数值表',self.toggle_values,'',True); self.values_btn.setToolTip('F3：展开或隐藏光标数值表'); ch.addWidget(self.values_btn); cl.addLayout(ch)
+        tools=QHBoxLayout(); tools.setSpacing(3); self.a_btn=self.button('光标 A',lambda:self.set_active('A'),'cursorA',True); self.b_btn=self.button('光标 B',self.arm_b,'cursorB',True); self.a_btn.setChecked(True); self.group=QButtonGroup(self); self.group.setExclusive(True); self.group.addButton(self.a_btn); self.group.addButton(self.b_btn)
         for w in [self.a_btn,self.b_btn,self.button('＋ B',self.add_b),self.button('清除',self.clear_cursors)]: tools.addWidget(w)
-        tools.addStretch(); self.pan_btn=self.button('平移',self.toggle_pan,'',True); self.zoom_btn=self.button('框选',self.toggle_zoom,'',True); tools.addWidget(self.pan_btn); tools.addWidget(self.zoom_btn); tools.addWidget(self.button('全局',self.reset_view)); tools.addWidget(self.button('保存图像',self.save_image)); cl.addLayout(tools)
-        self.figure=Figure(figsize=(10,5),dpi=100); self.canvas=FigureCanvasQTAgg(self.figure); self.canvas.setMinimumHeight(200); self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding); self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.Shape.NoFrame); self.scroll.setWidget(self.canvas); cl.addWidget(self.scroll,1)
+        tools.addStretch(); self.pan_btn=self.button('平移',self.toggle_pan,'',True); self.zoom_btn=self.button('框选',self.toggle_zoom,'',True); tools.addWidget(self.pan_btn); tools.addWidget(self.zoom_btn); tools.addWidget(self.button('全局',self.reset_view)); tools.addWidget(self.button('导图',self.save_image)); cl.addLayout(tools)
+        self.timebar=self.label('A —    B —    Δt —','timebar'); self.timebar.setToolTip('点击曲线固定光标；移动鼠标预览数据'); cl.addWidget(self.timebar); self.figure=Figure(figsize=(10,5),dpi=100); self.canvas=FigureCanvasQTAgg(self.figure); self.canvas.setFocusPolicy(Qt.FocusPolicy.StrongFocus); self.canvas.setMinimumHeight(140); self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding); self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.Shape.NoFrame); self.scroll.setWidget(self.canvas); cl.addWidget(self.scroll,1)
         self.nav=NavigationToolbar2QT(self.canvas,chart); self.nav.hide()
-        for ev,fn in [('button_press_event',self.press),('motion_notify_event',self.motion),('button_release_event',self.release),('scroll_event',self.zoom)]: self.canvas.mpl_connect(ev,fn)
-        cl.addWidget(self.label('点击 / 拖动光标  ·  滚轮缩放  ·  平移或框选后再次点击退出工具','muted'))
-        comp,co=self.panel(); comp.setMinimumHeight(205); work.addWidget(comp); work.setSizes([610,240]); work.setStretchFactor(0,3); work.setStretchFactor(1,1)
-        head=QHBoxLayout(); head.addWidget(self.label('04   光标对比','section')); head.addStretch(); head.addWidget(self.button('复制结果',self.copy_compare)); head.addWidget(self.button('导出 CSV',self.export_compare)); co.addLayout(head)
+        for ev,fn in [('button_press_event',self.press),('motion_notify_event',self.motion),('button_release_event',self.release),('scroll_event',self.zoom),('figure_leave_event',self.leave_plot),('resize_event',self.on_canvas_resize)]: self.canvas.mpl_connect(ev,fn)
+        cl.addWidget(self.label('悬停预览 · 点击锁定 · 左右键微调 · 滚轮缩放 · F2 信号库 / F3 数值表','muted'))
+        comp,co=self.panel(); self.comp=comp; comp.setMinimumHeight(132); work.addWidget(comp); work.setStretchFactor(0,3); work.setStretchFactor(1,1)
+        head=QHBoxLayout(); head.addWidget(self.label('光标数值 / 比较','section')); head.addStretch(); head.addWidget(self.button('复制结果',self.copy_compare)); head.addWidget(self.button('导出 CSV',self.export_compare)); co.addLayout(head)
         metrics=QHBoxLayout(); self.metric_labels={}
         for key,title in [('A','A  /  采样时间'),('B','B  /  采样时间'),('D','Δt  /  B − A')]:
             card=QFrame(); card.setObjectName('metric'); ml=QVBoxLayout(card); ml.setContentsMargins(10,6,10,6); ml.setSpacing(3); ml.addWidget(self.label(title,'muted')); val=self.label('—','metric'+key); self.metric_labels[key]=val; ml.addWidget(val); metrics.addWidget(card,1)
-        co.addLayout(metrics); self.table=QTableWidget(0,4); self.table.setHorizontalHeaderLabels(['信号名称','光标 A','光标 B','B − A / 状态变化']); self.table.verticalHeader().hide(); self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.setAlternatingRowColors(True); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); self.table.verticalHeader().setDefaultSectionSize(29); co.addWidget(self.table,1)
-        self.status=self.label('','muted'); self.status.setWordWrap(True); outer.addWidget(self.status)
+        self.metrics_widget=QWidget(); self.metrics_widget.setLayout(metrics); co.addWidget(self.metrics_widget); self.metrics_widget.hide(); self.table=QTableWidget(0,5); self.table.setHorizontalHeaderLabels(['信号名称','光标 A','光标 B','Δ / 状态变化','鼠标预览']); self.table.verticalHeader().hide(); self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.setAlternatingRowColors(True); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.table.horizontalHeader().setStretchLastSection(True); self.table.setColumnWidth(0,200); self.table.setColumnWidth(1,85); self.table.setColumnWidth(2,85); self.table.setColumnWidth(3,120); self.table.setColumnWidth(4,92); self.table.verticalHeader().setDefaultSectionSize(26); co.addWidget(self.table,1); self.comp.hide()
+        self.status=self.label('','muted'); self.status.setWordWrap(False); self.status.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred); outer.addWidget(self.status)
     def apply_theme(self):
         p=self.p
         palette=QPalette()
         for role,key in [('Window','panel'),('WindowText','text'),('Base','input'),('AlternateBase','surface'),('Text','text'),('Button','surface'),('ButtonText','text'),('Highlight','accent'),('HighlightedText','text'),('ToolTipBase','panel'),('ToolTipText','text'),('PlaceholderText','muted')]:
             palette.setColor(getattr(QPalette.ColorRole,role),QColor(p[key]))
         QApplication.instance().setPalette(palette)
-        self.setStyleSheet(f'''QWidget {{color:{p['text']};font-size:12px;}} QMainWindow,QWidget#workspace {{background:{p['bg']};}} QFrame#panel {{background:{p['panel']};border:1px solid {p['border']};border-radius:11px;}} QLabel {{background:transparent;}} QLabel#brand {{font-size:22px;font-weight:700;}} QLabel#eyebrow {{font-size:10px;font-weight:600;color:{p['muted']};}} QLabel#section {{font-size:14px;font-weight:700;}} QLabel#muted {{color:{p['muted']};font-size:11px;}} QFrame#rule {{background:{p['border']};}} QFrame#metric {{background:{p['surface']};border:1px solid {p['border']};border-radius:8px;}} QLabel#metricA,QLabel#metricB,QLabel#metricD {{font-size:14px;font-weight:700;}} QLabel#metricA {{color:{p['a']};}} QLabel#metricB {{color:{p['b']};}} QPushButton {{background:{p['surface']};border:1px solid {p['border']};border-radius:7px;padding:7px 12px;min-height:17px;font-weight:500;}} QPushButton:hover {{background:{p['selected']};border-color:{p['accent']};}} QPushButton:checked {{background:{p['selected']};border-color:{p['accent']};}} QPushButton#primary {{background:{p['accent']};color:white;border-color:{p['accent']};font-weight:700;}} QPushButton#primary:hover {{background:{p['hover']};}} QPushButton#cursorA {{color:{p['a']};}} QPushButton#cursorA:checked {{border-color:{p['a']};}} QPushButton#cursorB {{color:{p['b']};}} QPushButton#cursorB:checked {{border-color:{p['b']};}} QComboBox,QLineEdit {{background:{p['input']};border:1px solid {p['border']};border-radius:7px;padding:6px 8px;min-height:19px;}} QComboBox::drop-down {{width:22px;border:none;}} QComboBox QAbstractItemView {{background:{p['panel']};color:{p['text']};selection-background-color:{p['selected']};}} QListWidget,QTableWidget {{background:{p['input']};alternate-background-color:{p['surface']};border:1px solid {p['border']};border-radius:7px;gridline-color:{p['border']};outline:none;}} QListWidget::item {{padding:7px 6px;border-radius:4px;}} QListWidget::item:hover,QListWidget::item:selected,QTableWidget::item:selected {{background:{p['selected']};color:{p['text']};}} QHeaderView::section {{background:{p['surface']};color:{p['muted']};border:0;border-bottom:1px solid {p['border']};padding:7px;font-weight:600;}} QScrollArea {{background:{p['chart']};border:none;}} QScrollBar:vertical {{background:transparent;width:9px;}} QScrollBar::handle:vertical {{background:{p['border']};min-height:24px;border-radius:4px;}} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {{height:0;}} QSplitter::handle {{background:transparent;}} QToolTip {{background:{p['panel']};color:{p['text']};border:1px solid {p['border']};}}''')
-        self.theme_btn.setText('切换浅色' if self.theme=='dark' else '切换深色')
+        self.setStyleSheet(f'''QWidget {{color:{p['text']};font-size:12px;}} QMainWindow,QWidget#workspace {{background:{p['bg']};}} QFrame#panel {{background:{p['panel']};border:1px solid {p['border']};border-radius:11px;}} QLabel {{background:transparent;}} QLabel#brand {{font-size:17px;font-weight:700;}} QLabel#eyebrow {{font-size:10px;font-weight:600;color:{p['muted']};}} QLabel#section {{font-size:14px;font-weight:700;}} QLabel#muted {{color:{p['muted']};font-size:11px;}} QFrame#rule {{background:{p['border']};}} QFrame#metric {{background:{p['surface']};border:1px solid {p['border']};border-radius:8px;}} QLabel#metricA,QLabel#metricB,QLabel#metricD {{font-size:14px;font-weight:700;}} QLabel#metricA {{color:{p['a']};}} QLabel#metricB {{color:{p['b']};}} QPushButton {{background:{p['surface']};border:1px solid {p['border']};border-radius:7px;padding:4px 7px;min-height:16px;font-weight:500;}} QPushButton:hover {{background:{p['selected']};border-color:{p['accent']};}} QPushButton:checked {{background:{p['selected']};border-color:{p['accent']};}} QPushButton#primary {{background:{p['accent']};color:white;border-color:{p['accent']};font-weight:700;}} QPushButton#primary:hover {{background:{p['hover']};}} QPushButton#cursorA {{color:{p['a']};}} QPushButton#cursorA:checked {{border-color:{p['a']};}} QPushButton#cursorB {{color:{p['b']};}} QPushButton#cursorB:checked {{border-color:{p['b']};}} QComboBox,QLineEdit {{background:{p['input']};border:1px solid {p['border']};border-radius:7px;padding:3px 6px;min-height:17px;}} QComboBox::drop-down {{width:22px;border:none;}} QComboBox QAbstractItemView {{background:{p['panel']};color:{p['text']};selection-background-color:{p['selected']};}} QListWidget,QTableWidget {{background:{p['input']};alternate-background-color:{p['surface']};border:1px solid {p['border']};border-radius:7px;gridline-color:{p['border']};outline:none;}} QListWidget::item {{padding:4px 5px;border-radius:4px;}} QListWidget::item:hover,QListWidget::item:selected,QTableWidget::item:selected {{background:{p['selected']};color:{p['text']};}} QHeaderView::section {{background:{p['surface']};color:{p['muted']};border:0;border-bottom:1px solid {p['border']};padding:4px;font-weight:600;}} QScrollArea {{background:{p['chart']};border:none;}} QScrollBar:vertical {{background:transparent;width:9px;}} QScrollBar::handle:vertical {{background:{p['border']};min-height:24px;border-radius:4px;}} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {{height:0;}} QSplitter::handle {{background:transparent;}} QToolTip {{background:{p['panel']};color:{p['text']};border:1px solid {p['border']};}}''')
+        self.theme_btn.setText('浅色' if self.theme=='dark' else '深色'); self.timebar.setStyleSheet(f"font-size:13px;font-weight:700;color:{p['text']};"); self.table.setStyleSheet('QTableWidget::item {font-size:14px;}')
+    def toggle_settings(self,*_):
+        shown=self.settings_btn.isChecked()
+        self.settings.setVisible(shown); self.settings_btn.setText('设置 ▾' if shown else '设置 ▸')
+    def toggle_sidebar(self,*_):
+        shown=self.sidebar.isHidden(); self.sidebar.setVisible(shown); self.sidebar_btn.setChecked(shown)
+    def focus_search(self):
+        if self.sidebar.isHidden(): self.toggle_sidebar()
+        self.search.setFocus(); self.search.selectAll()
+    def toggle_values(self,*_):
+        self.set_values_visible(self.comp.isHidden())
+    def set_values_visible(self,shown):
+        self.comp.setVisible(shown); self.values_btn.setChecked(shown)
+        if shown:
+            height=max(330,self.work.height()); self.work.setSizes([int(height*.65),int(height*.35)]); self.update_compare()
+    def layout_changed(self,*_):
+        if self._building: return
+        if self.layout.currentIndex()==1: self.set_values_visible(True)
+        self.redraw_selection()
+    def auto_changed(self,*_):
+        if self.auto_btn.isChecked(): self.schedule_redraw()
+        else: self.redraw_timer.stop()
+    def schedule_redraw(self):
+        if self.df is not None and self.auto_btn.isChecked(): self.redraw_timer.start()
+    def redraw_selection(self,*_):
+        limits=None
+        if self.axes and self.full_range:
+            current=self.axes[0].get_xlim()
+            if not np.allclose(current,self.full_range,rtol=0,atol=.001): limits=current
+        self.draw(limits=limits,limit_origin=self.origin)
+    def step_cursor(self,step):
+        if not len(self.snap) or self.nav.mode: return
+        if isinstance(QApplication.focusWidget(),(QLineEdit,QComboBox,SignalList,QTableWidget)): return
+        t=self.cursors[self.active]; i=0 if t is None else int(np.searchsorted(self.snap,t))+step
+        i=max(0,min(i,len(self.snap)-1)); self.set_cursor(self.active,(int(self.snap[i])-self.origin)/NS)
     def toggle_theme(self):
         limits=self.axes[0].get_xlim() if self.axes and set(s.name for s in self.series)==self.selected else None; self.theme='light' if self.theme=='dark' else 'dark'; self.apply_theme()
         if self.df is not None: self.draw(limits=limits)
         else: self.placeholder('打开数据文件，开始分析','支持 Excel / CSV，自动展开 10 秒数据包')
-    def set_status(self,s): self.status.setText(s)
+    def set_status(self,s): self.status.setText(s); self.status.setToolTip(s)
     def placeholder(self,title,sub=''):
         self.figure.clear(); self.figure.set_facecolor(self.p['chart']); self.canvas.setMinimumHeight(200); ax=self.figure.add_subplot(111); ax.axis('off'); ax.text(.5,.55,title,ha='center',color=self.p['text'],fontsize=16,weight='medium',transform=ax.transAxes); ax.text(.5,.43,sub,ha='center',color=self.p['muted'],fontsize=10,transform=ax.transAxes); self.canvas.draw_idle()
     def open_file(self):
@@ -95,6 +176,7 @@ class Studio(QMainWindow):
                 with pd.ExcelFile(path) as x: sheets=x.sheet_names
             self.path=path
             with QSignalBlocker(self.sheet): self.sheet.clear(); self.sheet.addItems(sheets)
+            if len(sheets)>1 and self.settings.isHidden(): self.settings_btn.setChecked(True); self.toggle_settings()
             self.load_sheet()
         except Exception as e: self.error('打开失败',e)
     def load_sheet(self,*_):
@@ -107,30 +189,44 @@ class Studio(QMainWindow):
             else: df=pd.read_excel(self.path,sheet_name=self.sheet.currentText(),dtype=object,keep_default_na=False)
             df,cols,signals=identify_columns(df); vins=[vin_text(v) for v in df[cols['vin']]]; times=[to_ns(v) for v in df[cols['collect']]]
             if not vins: raise ValueError('工作表没有数据行。')
-            self.df=df; self.signals=signals; self.vins=np.asarray(vins,dtype=object); self.times=np.asarray(times,dtype=object); self.selected=set(signals[:min(4,len(signals))]); self.cache.clear(); self.cursors={'A':None,'B':None}
+            self.redraw_timer.stop(); self.df=df; self.signals=signals; self.vins=np.asarray(vins,dtype=object); self.times=np.asarray(times,dtype=object); self.selected=set(signals[:min(4,len(signals))]); self.cache.clear(); self.cursors={'A':None,'B':None}
             with QSignalBlocker(self.vin): self.vin.clear(); self.vin.addItems(sorted(set(vins)))
-            self.file_label.setText(Path(self.path).name); self.file_label.setToolTip(self.path); self.search.clear(); self.refresh_list(); self.draw()
+            self.file_label.setText(Path(self.path).name); self.file_label.setToolTip(self.path); self.only_selected.setChecked(False); self.search.clear(); self.refresh_list(); self.draw()
         except Exception as e: self.error('读取失败',e)
     def refresh_list(self,*_):
-        term=self.search.text().casefold()
+        terms=[t for t in re.split(r'[\s,，;；]+',self.search.text().casefold().strip()) if t]
+        prev=self.lst.currentItem().text() if self.lst.currentItem() else None
+        current=None
         with QSignalBlocker(self.lst):
             self.lst.clear()
             for name in self.signals:
-                if term not in name.casefold(): continue
+                if self.only_selected.isChecked() and name not in self.selected: continue
+                if not all(t in name.casefold() for t in terms): continue
                 item=QListWidgetItem(name); item.setFlags(item.flags()|Qt.ItemFlag.ItemIsUserCheckable); item.setCheckState(Qt.CheckState.Checked if name in self.selected else Qt.CheckState.Unchecked); item.setToolTip(name); self.lst.addItem(item)
+                if name==prev: current=item
+            if current: self.lst.setCurrentItem(current)
+            elif self.lst.count(): self.lst.setCurrentRow(0)
         self.update_count()
-    def update_count(self): self.count.setText(f'已选 {len(self.selected)} / {len(self.signals)} 个信号')
+    def toggle_search_result(self):
+        item=self.lst.currentItem()
+        if item: item.setCheckState(Qt.CheckState.Unchecked if item.checkState()==Qt.CheckState.Checked else Qt.CheckState.Checked)
+    def update_count(self): self.count.setText(f'已选 {len(self.selected)} / {len(self.signals)}  ·  当前显示 {self.lst.count()}')
     def on_check(self,item):
         if item.checkState()==Qt.CheckState.Checked: self.selected.add(item.text())
-        else: self.selected.discard(item.text())
-        self.update_count()
-    def select_visible(self): self.selected.update(self.lst.item(i).text() for i in range(self.lst.count())); self.refresh_list()
-    def clear_selection(self): self.selected.clear(); self.refresh_list(); self.draw()
+        else:
+            self.selected.discard(item.text())
+            if self.only_selected.isChecked(): QTimer.singleShot(0,self.refresh_list)
+        self.update_count(); self.schedule_redraw()
+    def select_visible(self):
+        self.selected.update(self.lst.item(i).text() for i in range(self.lst.count())); self.refresh_list(); self.schedule_redraw()
+    def clear_selection(self):
+        self.selected.clear(); self.refresh_list(); self.schedule_redraw()
     def changed_settings(self,*_):
         if self._building or self.df is None: return
         self.cache.clear(); self.cursors={'A':None,'B':None}; self.draw()
-    def draw(self,*_,limits=None):
-        if self.df is None or self._building: return
+    def draw(self,*_,limits=None,limit_origin=None):
+        if self.df is None or self._building or self._drawing: return
+        self.redraw_timer.stop(); self._drawing=True
         self.set_status('正在展开信号并绘制…'); QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents); names=[s for s in self.signals if s in self.selected]; p=self.p
         try:
             mask=self.vins==self.vin.currentText(); times=self.times[mask]; rows=self.df.loc[mask]; anchor=self.anchor.currentIndex(); hold=self.scalar.currentIndex()==1
@@ -138,31 +234,37 @@ class Studio(QMainWindow):
             for name in names:
                 if name not in self.cache: self.cache[name]=expand_signal(name,times,rows[name],anchor,hold)
                 self.series.append(self.cache[name])
-            self.exit_tools(); self.figure.clear(); self.figure.set_facecolor(p['chart']); self.axes=[]; self.groups=[]; self.lines={'A':[],'B':[]}; self.points={'A':[],'B':[]}; self.shades=[]; self.drag=None
+            self.exit_tools(); self.figure.clear(); self.figure.set_facecolor(p['chart']); self.axes=[]; self.groups=[]; self.lines={'A':[],'B':[]}; self.points={'A':[],'B':[]}; self.shades=[]; self.drag=None; self.hover_t=None; self.hover_lines=[]; self.readouts=[]
             nonempty=[s for s in self.series if len(s.t)]
             if not nonempty:
                 self.snap=np.array([],dtype=np.int64); self.cursors={'A':None,'B':None}; self.placeholder('请选择信号' if not names else '当前信号没有有效样本'); self.update_compare(); self.set_status('没有可绘制的有效样本。'); return
             self.snap=np.unique(np.concatenate([s.t for s in nonempty])); self.origin=int(self.snap[0]); self.cursors={k:self.nearest((t-self.origin)/NS) if t is not None else None for k,t in self.cursors.items()}
             numeric=[s for s in self.series if s.categories is None]; self.groups=[[s] for s in self.series] if self.layout.currentIndex()==0 else ([numeric] if numeric else [])+[[s] for s in self.series if s.categories is not None]
-            self.canvas.setMinimumHeight(max(260,106*len(self.groups)+55))
+            self.canvas.setMinimumHeight(max(190,122*len(self.groups)+45))
             for idx,group in enumerate(self.groups):
                 ax=self.figure.add_subplot(len(self.groups),1,idx+1,sharex=self.axes[0] if self.axes else None); self.axes.append(ax); ax.set_facecolor(p['chart']); ax.set_axisbelow(True)
                 for sig in group:
                     color=p['series'][names.index(sig.name)%len(p['series'])]; x,y=plot_arrays(sig,self.origin); ax.plot(x,y,color=color,lw=1.6,label=sig.name,drawstyle='steps-post' if sig.categories is not None else 'default',marker='.' if len(sig.t)<600 else None,markersize=3)
                     if sig.categories is not None:
                         step=max(1,math.ceil(len(sig.categories)/8)); inds=list(range(0,len(sig.categories),step)); ax.set_yticks(inds,[fmt(sig.categories[i]) for i in inds]); ax.set_ylim(-.35,max(.65,len(sig.categories)-.65))
-                if len(group)==1: ax.set_title(group[0].name,loc='left',fontsize=10,color=p['series'][names.index(group[0].name)%len(p['series'])],pad=5)
+                if len(group)==1:
+                    name_artist=ax.set_title(group[0].name,loc='left',fontsize=10,color=p['series'][names.index(group[0].name)%len(p['series'])],pad=5,weight='medium'); self.readouts.append((group[0],ax.set_title('',loc='right',fontsize=11,color=p['text'],pad=5,weight='bold'),name_artist))
                 else:
                     leg=ax.legend(loc='upper right',fontsize=8,ncol=min(4,len(group)),facecolor=p['panel'],edgecolor=p['border'],labelcolor=p['text']); leg.set_draggable(True)
                 ax.grid(True,color=p['grid'],lw=.65); ax.spines[['top','right']].set_visible(False)
                 for side in ['left','bottom']: ax.spines[side].set_color(p['border'])
-                ax.tick_params(colors=p['muted'],labelsize=8,length=3)
+                ax.tick_params(colors=p['muted'],labelsize=9,length=3); hover=ax.axvline(0,color=p['muted'],lw=.9,ls=':',alpha=.75,visible=False,zorder=6); self.hover_lines.append(hover)
                 if group[0].categories is None: ax.yaxis.set_major_locator(MaxNLocator(nbins=4))
                 if idx<len(self.groups)-1: ax.tick_params(labelbottom=False)
-            hi=float((int(self.snap[-1])-self.origin)/NS); margin=max(.5,hi*.015); self.full_range=(-margin,hi+margin); self.axes[0].set_xlim(limits or self.full_range); self.axes[-1].xaxis.set_major_locator(MaxNLocator(nbins=7)); self.axes[-1].xaxis.set_major_formatter(FuncFormatter(self.format_axis)); self.figure.subplots_adjust(left=.115,right=.98,top=.94,bottom=min(.16,56/max(260,self.canvas.minimumHeight())),hspace=.42)
+            hi=float((int(self.snap[-1])-self.origin)/NS); margin=max(.5,hi*.015); self.full_range=(-margin,hi+margin);
+            if limits is not None and limit_origin is not None:
+                shift=(limit_origin-self.origin)/NS; limits=(limits[0]+shift,limits[1]+shift)
+            if limits and (limits[1]<self.full_range[0] or limits[0]>self.full_range[1]): limits=None
+            self.axes[0].set_xlim(limits or self.full_range); self.axes[-1].xaxis.set_major_locator(MaxNLocator(nbins=7)); self.axes[-1].xaxis.set_major_formatter(FuncFormatter(self.format_axis)); self.figure.subplots_adjust(left=.13,right=.98,top=.94,bottom=min(.18,43/max(190,self.canvas.minimumHeight())),hspace=.62)
             self.nav.update(); self.nav.push_current(); self.update_cursors(); self.update_compare(); self.canvas.draw_idle()
             bad=sum(t is None for t in times); odd=sum(s.odd for s in self.series); dup=sum(s.duplicates for s in self.series); self.set_status(f'{len(rows):,} 数据包  ·  {len(self.snap):,} 时间点  ·  {len(self.series)} 信号  |  无效时间 {bad}  ·  非10项数组 {odd}  ·  重叠样本 {dup}  |  本地分析')
         except Exception as e: self.error('绘图失败',e)
+        finally: self._drawing=False
     def format_axis(self,x,pos):
         try: return pd.Timestamp(self.origin+int(round(x*NS)),unit='ns').strftime('%m-%d\n%H:%M:%S')
         except (ValueError,OverflowError): return ''
@@ -180,9 +282,27 @@ class Studio(QMainWindow):
                 d=abs(e.inaxes.transData.transform(((t-self.origin)/NS,0))[0]-e.x)
                 if d<=7: hits.append((d,k))
         k=min(hits,key=lambda a:(a[0],a[1]!=self.active))[1] if hits and self.cursors[self.active] is not None else self.active
-        self.set_active(k); self.drag=k; self.set_cursor(k,e.xdata)
+        self.canvas.setFocus(); self.set_active(k); self.drag=k; self.set_hover(None); self.set_cursor(k,e.xdata)
     def motion(self,e):
-        if self.drag and e.inaxes in self.axes and e.xdata is not None: self.set_cursor(self.drag,e.xdata)
+        if self.drag and e.inaxes in self.axes and e.xdata is not None: self.set_cursor(self.drag,e.xdata); return
+        if not self.nav.mode and e.inaxes in self.axes and e.xdata is not None: self.set_hover(self.nearest(e.xdata))
+        else: self.set_hover(None)
+    def leave_plot(self,e): self.set_hover(None)
+    def on_canvas_resize(self,e):
+        if self.readouts and not self._drawing: self.update_readouts()
+    def set_hover(self,t):
+        if self.hover_t==t: return
+        self.hover_t=t
+        for line in self.hover_lines:
+            line.set_visible(t is not None)
+            if t is not None:
+                x=(t-self.origin)/NS; line.set_xdata([x,x])
+        self.update_readouts()
+        if not self.comp.isHidden() and self.table.rowCount()==len(self.series):
+            for i,sig in enumerate(self.series):
+                val=fmt(sig.value_at(t)); item=self.table.item(i,4)
+                if item is not None: item.setText(val); item.setToolTip(val)
+        self.canvas.draw_idle()
     def release(self,e): self.drag=None
     def zoom(self,e):
         if e.inaxes not in self.axes or e.xdata is None or self.nav.mode: return
@@ -234,15 +354,44 @@ class Studio(QMainWindow):
         self.shades=[]; a,b=self.cursors['A'],self.cursors['B']
         if a is not None and b is not None:
             for ax in self.axes: self.shades.append(ax.axvspan((min(a,b)-self.origin)/NS,(max(a,b)-self.origin)/NS,color=self.p['b'],alpha=.07,zorder=0))
+    def update_readouts(self):
+        a,b,h=self.cursors['A'],self.cursors['B'],self.hover_t
+        def v(sig,t): return compact_text(fmt(sig.value_at(t)),13)
+        for sig,artist,name_artist in self.readouts:
+            if a is not None and b is not None: label=f'A {v(sig,a)}   B {v(sig,b)}   Δ {compact_text(sig.delta(a,b),15)}'
+            elif a is not None: label=f'A {v(sig,a)}'+(f'   预览 {v(sig,h)}' if h is not None else '')
+            elif b is not None: label=f'B {v(sig,b)}'+(f'   预览 {v(sig,h)}' if h is not None else '')
+            elif h is not None: label=f'预览 {v(sig,h)}'
+            else: label='悬停查看数值'
+            artist.set_text(label)
+            # Reserve enough horizontal space for the actual readout; long names
+            # remain available in the signal list and the full comparison table.
+            def approx(text,fontsize):
+                return sum(.64 if ord(c)<128 else 1.05 for c in text)*fontsize*self.figure.dpi/72
+            available=max(80,artist.axes.bbox.width)
+            size=11
+            if approx(label,size)>available*.85: size=9
+            artist.set_fontsize(size)
+            remaining=max(0,available-approx(label,size)-12)
+            name=sig.name
+            while len(name)>1 and approx(name,10)>remaining: name=name[:-1]
+            name_artist.set_text(name if name==sig.name else (name+'…' if remaining>18 else ''))
+        def tm(t): return '—' if t is None else pd.Timestamp(t,unit='ns').strftime('%H:%M:%S')
+        delta=fmt((b-a)/NS)+' s' if a is not None and b is not None else '—'
+        self.timebar.setText(f'A {tm(a)}    B {tm(b)}    Δt {delta}'+(f'    预览 {tm(h)}' if h is not None else ''))
+        self.timebar.setToolTip(f'A: {fmt_time(a)}\nB: {fmt_time(b)}\n预览: {fmt_time(h)}')
     def compare_rows(self):
         a,b=self.cursors['A'],self.cursors['B']; return [[s.name,fmt(s.value_at(a)),fmt(s.value_at(b)),s.delta(a,b)] for s in self.series]
     def update_compare(self):
-        a,b=self.cursors['A'],self.cursors['B']; self.metric_labels['A'].setText(fmt_time(a)); self.metric_labels['B'].setText(fmt_time(b)); self.metric_labels['D'].setText(fmt((b-a)/NS)+' s' if a is not None and b is not None else '—'); rows=self.compare_rows(); self.table.setRowCount(len(rows))
+        a,b=self.cursors['A'],self.cursors['B']; self.metric_labels['A'].setText(fmt_time(a)); self.metric_labels['B'].setText(fmt_time(b)); self.metric_labels['D'].setText(fmt((b-a)/NS)+' s' if a is not None and b is not None else '—'); self.update_readouts()
+        if self.comp.isHidden(): return
+        rows=self.compare_rows(); self.table.setRowCount(len(rows))
         for i,row in enumerate(rows):
-            for j,v in enumerate(row):
+            for j,v in enumerate(row+[fmt(self.series[i].value_at(self.hover_t))]):
                 item=QTableWidgetItem(v); item.setToolTip(v)
                 if j: item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if j in (1,2): item.setForeground(QColor(self.p['a' if j==1 else 'b']))
+                if j in (1,2):
+                    item.setForeground(QColor(self.p['a' if j==1 else 'b'])); font=item.font(); font.setBold(True); item.setFont(font)
                 self.table.setItem(i,j,item)
     def comparison_csv(self,delimiter=','):
         out=io.StringIO(); w=csv.writer(out,delimiter=delimiter,lineterminator='\n'); a,b=self.cursors['A'],self.cursors['B']; w.writerow(['VIN',self.vin.currentText()]); w.writerow(['光标 A',fmt_time(a)]); w.writerow(['光标 B',fmt_time(b)]); w.writerow(['Δt (B-A) / s',fmt((b-a)/NS) if a is not None and b is not None else '—']); w.writerow(['信号','A','B','B-A / 状态变化']); w.writerows(self.compare_rows()); return out.getvalue()
@@ -268,10 +417,23 @@ def main():
         window.set_cursor('A',0); window.set_cursor('B',5)
         assert window.metric_labels['D'].text()=='5 s'
         assert window.compare_rows()[0][1:]==['30','35','5']
-        window.canvas.draw()
-        window.toggle_theme(); window.canvas.draw()
+        window.resize(1024,600); window.show(); app.processEvents(); window.canvas.draw()
+        assert window.width()<=1024 and window.height()<=600
+        assert 'A 30' in window.readouts[0][1].get_text() and 'B 35' in window.readouts[0][1].get_text()
+        window.set_hover(window.origin+3*NS); assert '预览 10:00:03' in window.timebar.text()
+        window.search.setText('鼓风 pwm'); assert window.lst.count()==1
+        window.search.setText('车外'); assert window.lst.count()==1
+        window.toggle_search_result(); assert '车外温度' in window.selected
+        window.redraw_selection(); assert len(window.series)==5
+        window.search.clear(); window.only_selected.setChecked(True); window.refresh_list(); assert window.lst.count()==5
+        window.set_values_visible(True); assert not window.comp.isHidden() and window.table.rowCount()==5
+        window.set_hover(window.origin+3*NS); assert window.table.item(0,4).text()=='33'
+        window.toggle_sidebar(); assert window.sidebar.isHidden()
+        window.toggle_sidebar(); window.toggle_theme(); window.canvas.draw()
         return
-    window.show()
+    screen=app.primaryScreen()
+    if screen and (screen.availableGeometry().width()<=1600 or screen.availableGeometry().height()<=950): window.showMaximized()
+    else: window.show()
     if len(sys.argv)>1: QTimer.singleShot(100,lambda:window.open_path(sys.argv[1]))
     sys.exit(app.exec())
 if __name__=='__main__': main()
