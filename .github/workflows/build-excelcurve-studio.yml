@@ -1,0 +1,63 @@
+name: Build ExcelCurve Studio (Windows)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ExcelCurveStudio/**'
+      - '.github/workflows/build-excelcurve-studio.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: excelcurve-studio-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: ExcelCurveStudio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: ExcelCurveStudio/requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Generate bundled demo and run unit tests
+        run: |
+          python generate_demo.py
+          python -m unittest -v test_core
+      - name: Qt smoke test
+        timeout-minutes: 3
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python excel_curve_viewer.py --smoke-test
+      - name: Build standalone Windows x64 executable
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --name ExcelCurveStudio --add-data "demo.xlsx;." --hidden-import openpyxl --hidden-import xlrd --hidden-import matplotlib.backends.backend_qtagg excel_curve_viewer.py
+      - name: Verify packaged executable
+        timeout-minutes: 5
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path .\dist\ExcelCurveStudio.exe).Path -ArgumentList '--smoke-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "EXE smoke test failed: $($p.ExitCode)" }
+          $hash = (Get-FileHash .\dist\ExcelCurveStudio.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  ExcelCurveStudio.exe" | Set-Content -Encoding ascii .\dist\SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ExcelCurveStudio-Windows-x64
+          path: |
+            ExcelCurveStudio/dist/ExcelCurveStudio.exe
+            ExcelCurveStudio/dist/SHA256.txt
+          if-no-files-found: error
+          retention-days: 30

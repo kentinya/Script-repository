@@ -1,0 +1,181 @@
+# -*- coding: utf-8 -*-
+"""Excel 车辆信号曲线分析器；Python 3.10+，离线运行。"""
+from __future__ import annotations
+import ast
+import csv
+import io
+import json
+import math
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from datetime import datetime
+
+import numpy as np
+import pandas as pd
+import matplotlib
+from matplotlib import font_manager
+from matplotlib.figure import Figure
+from matplotlib.ticker import FuncFormatter, MaxNLocator
+
+NS = 1_000_000_000
+PACK = 10
+MISSING = {'', 'null', 'none', 'nan', 'nat', 'n/a', '<na>'}
+COL_ALIASES = {'vin': ('车辆VIN码','VIN码','VIN','车辆VIN'),
+               'collect': ('采集时间','采样时间','collection_time','采集时刻'),
+               'report': ('上报时间','report_time','上传时间')}
+ANCHORS = ['采集时间 = 首样本 (t ~ t+9s)', '采集时间 = 末样本 (t-9s ~ t)', '采集时间 = 包结束 (t-10s ~ t-1s)']
+SCALARS = ['单值仅在采集时刻有样本', '单值展开为整包恒定值（假设）']
+COLORS = ['#1976D2','#0B967D','#C65B12','#8A56B5','#B73F77','#607D8B','#6A8A20','#AD593A']
+CURSOR_COLORS = {'A':'#D42B39','B':'#7B3DD0'}
+
+
+def is_missing(v):
+    if v is None or v is pd.NA: return True
+    if isinstance(v, str): return v.strip().lower() in MISSING
+    try: return bool(pd.isna(v))
+    except (TypeError, ValueError): return False
+
+
+def atom(v):
+    if is_missing(v): return None
+    if isinstance(v, (bool, np.bool_)): return 'TRUE' if v else 'FALSE'
+    if isinstance(v, (int,float,np.number)):
+        v = float(v)
+        return v if math.isfinite(v) else None
+    s = str(v).strip()
+    if len(s)>=2 and s[0]==s[-1] and s[0] in "\"'": s=s[1:-1].strip()
+    if s.lower() in MISSING: return None
+    try:
+        n=float(s)
+        if math.isfinite(n): return n
+        if s.lower() in {'inf','-inf','+inf','infinity','-infinity','+infinity'}: return None
+    except ValueError: pass
+    return s
+
+
+def parse_cell(v):
+    """Return (values, is_array), never eval arbitrary code."""
+    if isinstance(v, (list,tuple,np.ndarray)): return [atom(x) for x in v], True
+    if is_missing(v): return [None], False
+    if not isinstance(v,str): return [atom(v)], False
+    s=v.strip().replace('［','[').replace('］',']')
+    if s.startswith('[') and s.endswith(']'):
+        if not s[1:-1].strip(): return [], True
+        for parser in (json.loads, ast.literal_eval):
+            try:
+                vals=parser(s)
+                if isinstance(vals,(tuple,list)): return [atom(x) for x in vals], True
+            except (ValueError,SyntaxError,TypeError): pass
+        try: vals=next(csv.reader(io.StringIO(s[1:-1].replace('，',',')), skipinitialspace=True))
+        except (csv.Error,StopIteration): vals=s[1:-1].replace('，',',').split(',')
+        return [atom(x) for x in vals], True
+    return [atom(v)], False
+
+
+def to_ns(v):
+    if is_missing(v): return None
+    try:
+        if (isinstance(v,(int,float,np.number)) and not isinstance(v,bool)) or (isinstance(v,str) and re.fullmatch(r'[+-]?\d+(?:\.\d+)?',v.strip()) and (len(v.strip().split('.')[0])>=9 or 20000<=float(v)<=100000)):
+            n=float(v)
+            if 20000 <= n <= 100000: t=pd.to_datetime(n, unit='D', origin='1899-12-30')
+            elif abs(n)>=1e17: t=pd.to_datetime(int(n),unit='ns')
+            elif abs(n)>=1e14: t=pd.to_datetime(int(n),unit='us')
+            elif abs(n)>=1e11: t=pd.to_datetime(n,unit='ms')
+            elif abs(n)>=1e9: t=pd.to_datetime(n,unit='s')
+            else: return None
+        else: t=pd.Timestamp(v)
+        if pd.isna(t): return None
+        if t.tzinfo is not None: t=t.tz_localize(None)
+        return int(t.value)
+    except (ValueError,TypeError,OverflowError): return None
+
+
+def fmt(v):
+    if v is None: return '—'
+    if isinstance(v,(float,int,np.number)): return f'{v:.10g}'
+    return str(v)
+
+
+def fmt_time(t):
+    if t is None: return '—'
+    return pd.Timestamp(int(t),unit='ns').isoformat(sep=' ')
+
+
+def identify_columns(df):
+    df=df.copy(); df.columns=[str(c).strip().lstrip('\ufeff') for c in df.columns]
+    if df.columns.duplicated().any(): raise ValueError('存在重复列名，请先修改 Excel 表头。')
+    lookup={c.casefold():c for c in df.columns}
+    found={k:next((lookup[a.casefold()] for a in aliases if a.casefold() in lookup),None) for k,aliases in COL_ALIASES.items()}
+    if not found['vin'] or not found['collect']: raise ValueError('缺少必要表头：车辆VIN码、采集时间。请确认首行是列名。')
+    signals=[c for c in df.columns if c not in found.values() and not c.startswith('Unnamed:')]
+    if not signals: raise ValueError('未找到信号列。')
+    return df,found,signals
+
+
+def vin_text(v): return '(空VIN)' if is_missing(v) else str(v).strip()
+
+
+@dataclass
+class Signal:
+    name: str
+    t: np.ndarray
+    values: list
+    y: np.ndarray
+    categories: list | None
+    gap: float
+    odd: int = 0
+    duplicates: int = 0
+    def value_at(self,t):
+        if t is None or not len(self.t): return None
+        i=int(np.searchsorted(self.t,t))
+        return self.values[i] if i<len(self.t) and self.t[i]==t else None
+    def delta(self,a,b):
+        va,vb=self.value_at(a),self.value_at(b)
+        if va is None or vb is None: return '—'
+        if self.categories is None: return fmt(vb-va)
+        return '未变化' if va==vb else f'{fmt(va)} → {fmt(vb)}'
+
+
+def expand_signal(name, times, cells, anchor=0, hold=False):
+    data={}; odd=dups=0; has_dense=False
+    offset=(0,-(PACK-1),-PACK)[anchor]
+    for t,cell in zip(times,cells):
+        if t is None: continue
+        vals,arr=parse_cell(cell)
+        if arr:
+            if len(vals)!=PACK: odd+=1
+            has_dense=True
+        elif hold:
+            vals=vals*PACK; has_dense=True
+        start=t+offset*NS if arr or hold else t
+        for i,v in enumerate(vals):
+            if v is None: continue
+            ti=start+i*NS
+            if ti in data: dups+=1
+            data[ti]=v
+    times_sorted=sorted(data)
+    t=np.array(times_sorted,dtype=np.int64); values=[data[x] for x in times_sorted]
+    if all(isinstance(v,(float,int)) for v in values):
+        cats=None; y=np.asarray(values,dtype=float)
+    else:
+        cats=list(dict.fromkeys(values)); mapping={v:i for i,v in enumerate(cats)}
+        y=np.asarray([mapping[v] for v in values],dtype=float)
+    return Signal(name,t,values,y,cats,1.5 if has_dense else 15,odd,dups)
+
+
+def plot_arrays(sig,origin):
+    x=(sig.t-origin)/NS; y=sig.y
+    if len(x)<2: return x,y
+    breaks=np.flatnonzero(np.diff(x)>sig.gap)+1
+    if not len(breaks): return x,y
+    return np.insert(x,breaks,np.nan),np.insert(y,breaks,np.nan)
+
+
+def choose_font():
+    installed={f.name for f in font_manager.fontManager.ttflist}
+    for n in ('Microsoft YaHei','Microsoft YaHei UI','PingFang SC','Noto Sans CJK SC','Noto Sans CJK JP','SimHei','WenQuanYi Zen Hei','Arial Unicode MS','Heiti SC'):
+        if n in installed:
+            matplotlib.rcParams['font.family']=[n,'DejaVu Sans']; break
+    matplotlib.rcParams['axes.unicode_minus']=False
