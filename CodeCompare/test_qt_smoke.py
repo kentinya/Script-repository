@@ -101,4 +101,45 @@ class QtSmoke(unittest.TestCase):
         finally:
             w.docs=None;w.close();self.app.processEvents()
 
+    def test_workbench_polish_and_preview(self):
+        w=Main();w.resize(853,480);w.show();self.app.processEvents()
+        try:
+            if w.dark:w.toggle_theme()
+            w.demo();self.wait(lambda:bool(w.docs) and not w.loading)
+            panel=w.smart_panel
+            self.assertTrue(w.menuBar().isHidden())
+            self.assertTrue(w.path_panel.isHidden())
+            self.assertEqual(w.views.currentIndex(),1)
+            self.assertTrue(w.hunks.isHidden())
+            self.assertEqual(panel.filter.currentIndex(),5)
+            self.assertLessEqual(w.width(),900)
+            self.assertFalse(w.scan_button.icon().isNull())
+            self.assertFalse(panel.table.showGrid())
+            self.assertTrue(hasattr(panel.previews[0],'preview_highlighter'))
+            row=next(i for i,c in enumerate(panel.entries) if 'SystemPowerSource' in c.name)
+            panel.table.setCurrentCell(row,0);self.app.processEvents()
+            output=os.environ.get('CODECOMPARE_PREVIEW_DIR')
+            def capture(name):
+                self.app.processEvents()
+                if output:
+                    dest=Path(output);dest.mkdir(parents=True,exist_ok=True)
+                    self.assertTrue(w.grab().save(str(dest/(name+'.png'))))
+            capture('CodeCompare-compact-light')
+            height=panel.previews[0].height();panel.toggle_list.click();self.app.processEvents()
+            self.assertTrue(panel.table.isHidden())
+            self.assertGreater(panel.previews[0].height(),height)
+            capture('CodeCompare-reading-light')
+            panel.toggle_list.click();self.app.processEvents();self.assertFalse(panel.table.isHidden())
+            w.toggle_focus();self.app.processEvents()
+            self.assertTrue(w.side_panel.isHidden());self.assertTrue(panel.table.isHidden())
+            w.toggle_focus();self.app.processEvents()
+            self.assertFalse(w.side_panel.isHidden());self.assertFalse(panel.table.isHidden())
+            w.resize(1280,720);w.toggle_theme();self.app.processEvents()
+            capture('CodeCompare-workbench-dark')
+            w.views.setCurrentIndex(0);self.app.processEvents()
+            self.assertFalse(w.hunks.isHidden())
+            capture('CodeCompare-position-dark')
+        finally:
+            w.docs=None;w.close();self.app.processEvents()
+
 if __name__=='__main__':unittest.main()

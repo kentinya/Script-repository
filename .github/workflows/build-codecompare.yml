@@ -37,9 +37,16 @@ jobs:
         timeout-minutes: 5
         env:
           QT_QPA_PLATFORM: offscreen
+          CODECOMPARE_PREVIEW_DIR: previews
         run: |
           python -c "import PySide6, pygments"
           python -m unittest -v test_qt_smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodeCompare-Qt-previews
+          path: CodeCompare/previews/*.png
+          if-no-files-found: error
+          retention-days: 30
       - name: Build standalone EXE
         run: python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --name CodeCompare --collect-all pygments --add-data "examples;examples" main.py
       - name: Verify packaged executable
@@ -69,13 +76,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: CodeCompare-Windows-x64
-      - name: Publish first RTE release (do not overwrite existing release)
+      - name: Publish Workbench release (do not overwrite existing release)
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: codecompare-rte-2026.12.08
+          TAG: codecompare-workbench-2026.12.08
         run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; new build remains available as an Actions artifact."
           else
-            gh release create "$TAG" CodeCompare.exe SHA256.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "CodeCompare Qt RTE · 2026.12.08" --notes "Windows x64 single-file executable. Includes RTE call alignment, ignore comments, directory comparison and compact Qt UI. Core and Qt tests plus packaged smoke test passed. Unsigned executable; SHA256 included."
+            gh release create "$TAG" CodeCompare.exe SHA256.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "CodeCompare Qt Workbench · 2026.12.08" --notes "Windows x64 single-file executable. Refined native Qt workbench, collapsible smart comparison list, focus mode, syntax colors, compact laptop layout. RTE alignment and comparison engine retained. Core and Qt tests plus packaged smoke test passed. Unsigned executable; SHA256 included."
           fi

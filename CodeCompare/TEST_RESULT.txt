@@ -1,3 +1,87 @@
+Workbench local validation (2026-12-08)
+69 core tests passed; 5 Qt tests skipped locally (PySide6 unavailable). Windows CI runs all Qt and packaged tests.
+
+test_budget (test_engine.Engine.test_budget) ... ok
+test_dirs (test_engine.Engine.test_dirs) ... ok
+test_edit (test_engine.Engine.test_edit) ... ok
+test_eol (test_engine.Engine.test_eol) ... ok
+test_insert (test_engine.Engine.test_insert) ... ok
+test_random (test_engine.Engine.test_random) ... ok
+test_roundtrip (test_engine.Engine.test_roundtrip) ... ok
+test_save (test_engine.Engine.test_save) ... ok
+test_c_comments (test_smart.SmartTests.test_c_comments) ... ok
+test_c_strings (test_smart.SmartTests.test_c_strings) ... ok
+test_change_in_place (test_smart.SmartTests.test_change_in_place) ... ok
+test_comment_inline (test_smart.SmartTests.test_comment_inline) ... ok
+test_conditional_directive (test_smart.SmartTests.test_conditional_directive) ... ok
+test_content_merge_keeps_order (test_smart.SmartTests.test_content_merge_keeps_order) ... ok
+test_folder_classification (test_smart.SmartTests.test_folder_classification) ... ok
+test_function_removal (test_smart.SmartTests.test_function_removal) ... ok
+test_generic_exact_block (test_smart.SmartTests.test_generic_exact_block) ... ok
+test_generic_residual (test_smart.SmartTests.test_generic_residual) ... ok
+test_matlab_comments (test_smart.SmartTests.test_matlab_comments) ... ok
+test_move_and_change (test_smart.SmartTests.test_move_and_change) ... ok
+test_move_only (test_smart.SmartTests.test_move_only) ... ok
+test_python (test_smart.SmartTests.test_python) ... ok
+test_python_comments (test_smart.SmartTests.test_python_comments) ... ok
+test_random_comment_mapping (test_smart.SmartTests.test_random_comment_mapping) ... ok
+test_residual (test_smart.SmartTests.test_residual) ... ok
+test_shift_is_not_move (test_smart.SmartTests.test_shift_is_not_move) ... ok
+test_token_fusion_not_ignored (test_smart.SmartTests.test_token_fusion_not_ignored) ... ok
+test_unsupported_ignoring_comments (test_smart.SmartTests.test_unsupported_ignoring_comments) ... ok
+test_whitespace_independent (test_smart.SmartTests.test_whitespace_independent) ... ok
+test_xml_comments (test_smart.SmartTests.test_xml_comments) ... ok
+test_ambiguous_duplicates_never_paired (test_alignment.AlignmentTests.test_ambiguous_duplicates_never_paired) ... ok
+test_attribute_and_default_arguments (test_alignment.AlignmentTests.test_attribute_and_default_arguments) ... ok
+test_autosar_multiline (test_alignment.AlignmentTests.test_autosar_multiline) ... ok
+test_comment_changes_do_not_break_alignment (test_alignment.AlignmentTests.test_comment_changes_do_not_break_alignment) ... ok
+test_conditional_same_name (test_alignment.AlignmentTests.test_conditional_same_name) ... ok
+test_conditional_swap_not_move_only (test_alignment.AlignmentTests.test_conditional_swap_not_move_only) ... ok
+test_directory_classification (test_alignment.AlignmentTests.test_directory_classification) ... ok
+test_duplicate_remaining_unique_signature (test_alignment.AlignmentTests.test_duplicate_remaining_unique_signature) ... ok
+test_duplicate_same_signature_exact_content (test_alignment.AlignmentTests.test_duplicate_same_signature_exact_content) ... ok
+test_high_similarity_requires_review (test_alignment.AlignmentTests.test_high_similarity_requires_review) ... ok
+test_identical_copies_no_false_difference (test_alignment.AlignmentTests.test_identical_copies_no_false_difference) ... ok
+test_merge_uses_correct_original_range (test_alignment.AlignmentTests.test_merge_uses_correct_original_range) ... ok
+test_multiline_condition (test_alignment.AlignmentTests.test_multiline_condition) ... ok
+test_namespaces_classes_qualifiers (test_alignment.AlignmentTests.test_namespaces_classes_qualifiers) ... ok
+test_overload_reorder_change (test_alignment.AlignmentTests.test_overload_reorder_change) ... ok
+test_parameter_rename_and_body_change (test_alignment.AlignmentTests.test_parameter_rename_and_body_change) ... ok
+test_parameter_type_qualifiers (test_alignment.AlignmentTests.test_parameter_type_qualifiers) ... ok
+test_python_duplicate_defs (test_alignment.AlignmentTests.test_python_duplicate_defs) ... ok
+test_qualified_names (test_alignment.AlignmentTests.test_qualified_names) ... ok
+test_random_overload_permutations (test_alignment.AlignmentTests.test_random_overload_permutations) ... ok
+test_branch_isolation (test_rte.RTERegression.test_branch_isolation) ... ok
+test_cast_not_ignored (test_rte.RTERegression.test_cast_not_ignored) ... ok
+test_directive_later_does_not_block_earlier_calls (test_rte.RTERegression.test_directive_later_does_not_block_earlier_calls) ... ok
+test_directory_classification (test_rte.RTERegression.test_directory_classification) ... ok
+test_duplicate_callee_ambiguous (test_rte.RTERegression.test_duplicate_callee_ambiguous) ... ok
+test_duplicate_callee_distinct_args (test_rte.RTERegression.test_duplicate_callee_distinct_args) ... ok
+test_identical_repeated_call_changed (test_rte.RTERegression.test_identical_repeated_call_changed) ... ok
+test_move_across_assignment (test_rte.RTERegression.test_move_across_assignment) ... ok
+test_moved_and_modified (test_rte.RTERegression.test_moved_and_modified) ... ok
+test_moved_not_modified (test_rte.RTERegression.test_moved_not_modified) ... ok
+test_nested_args (test_rte.RTERegression.test_nested_args) ... ok
+test_only_comments (test_rte.RTERegression.test_only_comments) ... ok
+test_other_code_kept (test_rte.RTERegression.test_other_code_kept) ... ok
+test_photo_power_source (test_rte.RTERegression.test_photo_power_source) ... ok
+test_power_argument_modified (test_rte.RTERegression.test_power_argument_modified) ... ok
+test_random_permutations (test_rte.RTERegression.test_random_permutations) ... ok
+test_same_line_calls_not_unsafe (test_rte.RTERegression.test_same_line_calls_not_unsafe) ... ok
+test_simple_rte_rewrap (test_rte.RTERegression.test_simple_rte_rewrap) ... ok
+test_unbraced_and_nested_if_not_flattened (test_rte.RTERegression.test_unbraced_and_nested_if_not_flattened) ... ok
+test_compact_smart_view (test_qt_smoke.QtSmoke.test_compact_smart_view) ... skipped 'PySide6 unavailable; install requirements.txt'
+test_overload_pair_table (test_qt_smoke.QtSmoke.test_overload_pair_table) ... skipped 'PySide6 unavailable; install requirements.txt'
+test_powersource_call_alignment (test_qt_smoke.QtSmoke.test_powersource_call_alignment) ... skipped 'PySide6 unavailable; install requirements.txt'
+test_workbench (test_qt_smoke.QtSmoke.test_workbench) ... skipped 'PySide6 unavailable; install requirements.txt'
+test_workbench_polish_and_preview (test_qt_smoke.QtSmoke.test_workbench_polish_and_preview) ... skipped 'PySide6 unavailable; install requirements.txt'
+
+----------------------------------------------------------------------
+Ran 74 tests in 2.114s
+
+OK (skipped=5)
+
+Previous RTE validation:
 test_budget (test_engine.Engine.test_budget) ... ok
 test_dirs (test_engine.Engine.test_dirs) ... ok
 test_edit (test_engine.Engine.test_edit) ... ok

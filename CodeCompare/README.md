@@ -1,11 +1,21 @@
-# CodeCompare Qt — RTE 智能对齐版
+# CodeCompare Qt — Workbench 界面优化版
 
 Python / PySide6 桌面代码比较工具，面向 Windows 64 位。支持文件与目录比较、忽略注释、智能函数与 RTE 调用配对、位置/内容变化分离、双向合并、紧凑布局。
 
 - [RTE 版详细说明](README_RTE.md)
 - [历史版本说明](README_HISTORY.md)
 - [Windows 构建记录](https://github.com/kentinya/Script-repository/actions/workflows/build-codecompare.yml)
-- [Windows EXE Release](https://github.com/kentinya/Script-repository/releases/tag/codecompare-rte-2026.12.08)（首次构建成功后出现）
+- [Windows EXE Release](https://github.com/kentinya/Script-repository/releases/tag/codecompare-workbench-2026.12.08)（本次构建成功后出现）
+
+## Workbench 界面更新
+
+- 精简顶部操作栏，常用路径、比较、侧栏和专注功能直接可见，其他操作收进统一菜单。
+- 采用统一线性图标、低干扰浅色/深色配色、无多余按钮边框、下划线式比较标签。
+- 智能内容比较新增可折叠配对列表，文件侧栏不再重复展示位置差异块。
+- 智能预览增加代码语法色、低对比行号和 Ctrl+滚轮统一缩放。
+- F11 一键隐藏路径、侧栏及配对列表，退出恢复原显示状态；Ctrl+B 单独切换文件侧栏。
+- 内置示例默认打开 PowerSource；比较引擎、合并算法和原始行号映射不变。
+- CI Qt 测试同时输出 853×480 与 1280×720 实际运行窗口截图，见 Actions 的 `CodeCompare-Qt-previews` artifact。
 
 ## 使用
 

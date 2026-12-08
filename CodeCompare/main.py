@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 import engine as E
 from smart_panel import SmartPanel
+import appearance as UI
 try:
     from pygments import lex
     from pygments.lexers import get_lexer_for_filename
@@ -14,8 +15,7 @@ try:
 except ImportError:
     lex = None
 
-LIGHT = dict(bg='#f5f7fa', panel='#ffffff', surface='#eef2f6', line='#dce2e9', text='#202b3c', muted='#68778b', accent='#2866d7', select='#dce9ff', red='#af3047', green='#14734d', amber='#93621b', delbg='#ffe9ec', insbg='#e1f4e8', delhi='#ffbdc7', inshi='#a8e1bb', blank='#eef1f5', keyword='#8250b4', string='#16704c', comment='#768495', number='#005cc5')
-DARK = dict(bg='#151a23', panel='#1e2530', surface='#252e3b', line='#364254', text='#e4e9f2', muted='#97a6ba', accent='#6c9dff', select='#314b78', red='#f28a99', green='#7cd7a2', amber='#e6bb76', delbg='#412a35', insbg='#203d35', delhi='#753d50', inshi='#376b50', blank='#262e39', keyword='#c8a4f5', string='#90d8ac', comment='#8595a9', number='#8cbaff')
+LIGHT, DARK = UI.LIGHT, UI.DARK
 SYMBOL = {'same':'=', 'modified':'M', 'left':'−', 'right':'+', 'conflict':'!', 'error':'!', 'skip':'·', 'folder':'~', 'moved':'↔', 'moved_modified':'~', 'ignored':'≈'}
 COL = {'same':'muted','modified':'amber','left':'red','right':'green','conflict':'red','error':'red','skip':'muted','folder':'amber', 'moved':'accent', 'moved_modified':'amber', 'ignored':'muted'}
 ROLE = C.Qt.ItemDataRole.UserRole
@@ -149,7 +149,7 @@ class Main(W.QMainWindow):
     def __init__(self):
         super().__init__(); self.settings=C.QSettings('CodeCompare','Qt'); self.dark=self.settings.value('dark',False,type=bool); self.p=DARK if self.dark else LIGHT
         self.docs=None; self.roots=None; self.rows=[]; self.visible=[]; self.result=E.DiffResult([],[],False); self.hunk_starts={}; self.current=-1; self.expanded=set(); self.undo_stack=[]; self.current_rel=None; self.syncing=False; self.loading=False; self.cancellable=False; self.token=0; self.cancel=threading.Event(); self.pool=C.QThreadPool(self); self.pool.setMaxThreadCount(2); self.workers={}; self.callbacks={}; self.demo_temp=None; self.pending_scan=False; self.search_hits=[]; self.search_index=-1
-        self.setWindowTitle('CodeCompare Qt · Compact'); self.resize(1100,690); self.setMinimumSize(760,450); self.build(); self.apply_theme(); self.zoom(0); self.restoreGeometry(self.settings.value('compact_geometry',C.QByteArray())); self.fit_screen(); self.update_actions()
+        self.setWindowTitle('CodeCompare Qt · Compact'); self.resize(1100,690); self.setMinimumSize(760,450); self.build(); UI.install(self); self.apply_theme(); self.zoom(0); self.restoreGeometry(self.settings.value('compact_geometry',C.QByteArray())); self.fit_screen(); self.update_actions()
     def button(self,text,fn,primary=False,tip=None):
         b=W.QPushButton(text); b.clicked.connect(fn); b.setCursor(C.Qt.CursorShape.PointingHandCursor)
         if primary: b.setObjectName('primary')
@@ -216,10 +216,14 @@ class Main(W.QMainWindow):
         if self.side_panel.isHidden():self.toggle_sidebar()
         self.file_query.setFocus();self.file_query.selectAll()
     def toggle_focus(self):
+        panel=self.smart_panel
         if getattr(self,'focused',False):
-            self.focused=False;self.showMaximized() if self.focus_maximized else self.showNormal();self.path_panel.setVisible(self.focus_paths);self.side_panel.setVisible(self.focus_side);self.menuBar().show()
+            self.focused=False;self.showMaximized() if self.focus_maximized else self.showNormal();self.path_panel.setVisible(self.focus_paths);self.side_panel.setVisible(self.focus_side);self.menuBar().hide()
+            if self.focus_list != (not panel.table.isHidden()):panel.toggle_pair_list()
         else:
-            self.focused=True;self.focus_maximized=self.isMaximized();self.focus_paths=not self.path_panel.isHidden();self.focus_side=not self.side_panel.isHidden();self.path_panel.hide();self.side_panel.hide();self.menuBar().hide();self.showFullScreen()
+            self.focused=True;self.focus_maximized=self.isMaximized();self.focus_paths=not self.path_panel.isHidden();self.focus_side=not self.side_panel.isHidden();self.focus_list=not panel.table.isHidden();self.path_panel.hide();self.side_panel.hide();self.menuBar().hide()
+            if self.focus_list:panel.toggle_pair_list()
+            self.showFullScreen()
     def zoom(self,d):
         eds=self.editors+self.smart_panel.previews
         for ed in eds:
@@ -228,8 +232,7 @@ class Main(W.QMainWindow):
             if isinstance(ed,CodeEditor):ed.update_gutter_width()
         self.gutter.update()
     def apply_theme(self):
-        p=self.p; self.setStyleSheet(re.sub(r'@([a-z]+)@',lambda m:p[m.group(1)],'''QMainWindow,QWidget{background:@bg@;color:@text@} QMenuBar,QMenu,QStatusBar{background:@panel@;color:@text@} #top,#paths,#sidebar,#workHeader,#codeHeader{background:@panel@;border-bottom:1px solid @line@} #brand{font-size:17px;font-weight:700;color:@text@;background:transparent} #eyebrow{font-size:10px;font-weight:600;color:@muted@;background:transparent} #section{font-size:12px;font-weight:600;background:transparent} #sideLabel,#codeName{font-weight:600;background:transparent} #muted{color:@muted@;background:transparent} QToolButton,QPushButton{background:@panel@;border:1px solid @line@;border-radius:5px;padding:3px 6px;min-height:16px} QPushButton:hover{background:@select@;border-color:@accent@} QPushButton:disabled{color:@muted@;background:@surface@;border-color:@line@} QPushButton#primary{background:@accent@;color:white;border-color:@accent@;font-weight:600} QLineEdit,QComboBox{background:@panel@;border:1px solid @line@;border-radius:5px;padding:3px 4px;selection-background-color:@select@} QLineEdit:focus,QComboBox:focus{border:1px solid @accent@} QCheckBox{background:transparent;spacing:5px} QPlainTextEdit{font-family:'Cascadia Mono','Consolas','DejaVu Sans Mono';} QTreeWidget,QListWidget,QPlainTextEdit{background:@panel@;border:1px solid @line@;selection-background-color:@select@;selection-color:@text@} QTreeWidget::item,QListWidget::item{padding:2px 1px;min-height:15px} QTreeWidget::item:selected,QListWidget::item:selected{background:@select@;color:@text@} QHeaderView::section{background:@surface@;padding:3px;border:0;border-bottom:1px solid @line@;color:@muted@} QSplitter::handle{background:@line@;width:3px} QScrollBar:vertical{background:@surface@;width:11px;margin:0} QScrollBar:horizontal{background:@surface@;height:11px;margin:0} QScrollBar::handle{background:@muted@;border-radius:4px;min-height:24px;min-width:24px} QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0} QProgressBar{border:0;background:@surface@;border-radius:3px} QProgressBar::chunk{background:@accent@;border-radius:3px}'''))
-        self.render_tree(); self.render_diff()
+        UI.apply_theme(self)
     def toggle_theme(self): self.dark=not self.dark; self.p=DARK if self.dark else LIGHT; self.theme.setText('浅色' if self.dark else '深色'); self.settings.setValue('dark',self.dark); self.apply_theme()
     def detect_mode(self):
         paths=[Path(p.text().strip()).expanduser() for p in self.paths if p.text().strip()]
@@ -294,7 +297,7 @@ class Main(W.QMainWindow):
         if self.demo_temp and self.roots and str(self.roots[0]).startswith(self.demo_temp.name):
             it=W.QTreeWidgetItemIterator(self.tree)
             while it.value():
-                if it.value().data(0,ROLE)=='src/moved_and_changed.c':self.tree.setCurrentItem(it.value());self.tree.scrollToItem(it.value());return
+                if it.value().data(0,ROLE)=='src/AppSwcTMS_PowerSource.c':self.tree.setCurrentItem(it.value());self.tree.scrollToItem(it.value());return
                 it+=1
         self.next_file(1,first=True)
     def render_tree(self,*args):
@@ -309,10 +312,10 @@ class Main(W.QMainWindow):
             if r.status!='same':
                 parent=r.rel.rpartition('/')[0]
                 while parent: changed.add(parent); parent=parent.rpartition('/')[0]
-        self.tree.blockSignals(True); self.tree.clear(); items={}; icon_provider=W.QFileIconProvider(); selected=None
+        self.tree.blockSignals(True); self.tree.clear(); items={}; folder_icon=UI.icon('folder',self.p['muted']); file_icon=UI.icon('file',self.p['muted']); selected=None
         for rel in sorted(visible,key=lambda x:(x.count('/'),x.casefold(),x)):
             r=mapping.get(rel); parent=rel.rpartition('/')[0]; status=r.status if r else 'folder'; status='folder' if status=='same' and rel in changed and r.folder else status
-            it=W.QTreeWidgetItem([rel.rsplit('/',1)[-1],SYMBOL.get(status,'')+' '+E.STATUS.get(status,'')]); it.setData(0,ROLE,rel); it.setToolTip(0,rel+('\n'+r.detail if r and r.detail else '')); it.setForeground(1,G.QBrush(G.QColor(self.p[COL.get(status,'muted')]))); it.setIcon(0,icon_provider.icon(W.QFileIconProvider.IconType.Folder if r and r.folder else W.QFileIconProvider.IconType.File)); (items[parent].addChild(it) if parent in items else self.tree.addTopLevelItem(it)); items[rel]=it
+            it=W.QTreeWidgetItem([rel.rsplit('/',1)[-1],SYMBOL.get(status,'')+' '+E.STATUS.get(status,'')]); it.setData(0,ROLE,rel); it.setToolTip(0,rel+('\n'+r.detail if r and r.detail else '')); it.setForeground(1,G.QBrush(G.QColor(self.p[COL.get(status,'muted')]))); it.setIcon(0,folder_icon if (r and r.folder) or not r else file_icon); (items[parent].addChild(it) if parent in items else self.tree.addTopLevelItem(it)); items[rel]=it
             if rel==self.current_rel:selected=it
         self.tree.expandToDepth(1 if len(items)>1500 else 8)
         if selected:self.tree.setCurrentItem(selected)
@@ -492,7 +495,7 @@ class Main(W.QMainWindow):
         self.search_index=(self.search_index+d)%len(self.search_hits) if self.search_index>=0 else (0 if d>0 else len(self.search_hits)-1); s,k,_,_=self.search_hits[self.search_index]; self.jump_row(k); self.apply_marks(); self.find_count.setText(f'{self.search_index+1} / {len(self.search_hits)}')
     def update_actions(self):
         enabled=bool(self.docs) and not self.loading; h=enabled and bool(self.result.hunks)
-        self.prev_btn.setEnabled(h); self.next_btn.setEnabled(h); self.undo_btn.setEnabled(enabled and bool(self.undo_stack))
+        nav=enabled and (any(c.kind!='equal' for c in self.smart_panel.entries) if self.views.currentIndex()==1 else bool(self.result.hunks)); self.prev_btn.setEnabled(nav); self.next_btn.setEnabled(nav); self.undo_btn.setEnabled(enabled and bool(self.undo_stack))
         for s in range(2):self.edits[s].setEnabled(enabled); self.saves[s].setEnabled(enabled and self.docs[s].dirty)
     def snapshot(self):
         self.undo_stack.append(copy.deepcopy(self.docs)); self.undo_stack=self.undo_stack[-30:]

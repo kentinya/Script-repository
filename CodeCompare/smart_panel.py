@@ -3,34 +3,43 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 import difflib
 import bisect
 import engine as E
+from appearance import attach_syntax, PreviewEditor
 
 LABELS={'move':'仅位置变化','move_change':'位置 + 内容','change':'内容修改','insert':'新增','delete':'删除','other':'其他差异','ambiguous':'待确认','equal':'内容相同'}
 
 class SmartPanel(W.QWidget):
     def __init__(self,owner):
         super().__init__();self.owner=owner;self.report=None;self._sync=False;self.entries=[];self.current_change=None;self.current_result=None
-        root=W.QVBoxLayout(self);root.setContentsMargins(6,5,6,5);root.setSpacing(4)
-        top=W.QHBoxLayout();self.summary=W.QLabel('智能内容比较');self.summary.setWordWrap(True);top.addWidget(self.summary,1)
+        root=W.QVBoxLayout(self);root.setContentsMargins(8,5,8,5);root.setSpacing(5)
+        top=W.QHBoxLayout();top.setSpacing(5)
         self.filter=W.QComboBox();self.filter.addItems(['全部差异','仅位置变化','实际内容差异','全部函数（含相同）','待确认','全部调用（含相同）']);self.filter.currentIndexChanged.connect(self.populate);top.addWidget(self.filter)
-        self.search=W.QLineEdit();self.search.setPlaceholderText('函数名 / 调用名');self.search.setClearButtonEnabled(True);self.search.setMinimumWidth(75);self.search.setMaximumWidth(145);self.search.textChanged.connect(self.populate);top.addWidget(self.search)
+        self.search=W.QLineEdit();self.search.setPlaceholderText('搜索函数名、调用名…');self.search.setClearButtonEnabled(True);self.search.setMinimumWidth(75);self.search.textChanged.connect(self.populate);top.addWidget(self.search,1)
+        self.toggle_list=W.QPushButton('隐藏列表');self.toggle_list.setToolTip('收起配对表，扩大下方代码阅读空间');self.toggle_list.clicked.connect(self.toggle_pair_list);top.addWidget(self.toggle_list)
         root.addLayout(top)
-        split=W.QSplitter(C.Qt.Orientation.Vertical);root.addWidget(split,1)
+        self.summary=W.QLabel('智能内容比较');self.summary.setWordWrap(False);self.summary.setMinimumWidth(0);self.summary.setSizePolicy(W.QSizePolicy.Policy.Ignored,W.QSizePolicy.Policy.Preferred);root.addWidget(self.summary)
+        split=W.QSplitter(C.Qt.Orientation.Vertical);self.pair_split=split;root.addWidget(split,1)
         self.table=W.QTableWidget(0,4);self.table.setHorizontalHeaderLabels(['函数 / 调用 / 区域','差异类型','A 行','B 行']);self.table.verticalHeader().hide();self.table.setSelectionBehavior(W.QAbstractItemView.SelectionBehavior.SelectRows);self.table.setSelectionMode(W.QAbstractItemView.SelectionMode.SingleSelection);self.table.setEditTriggers(W.QAbstractItemView.EditTrigger.NoEditTriggers);self.table.horizontalHeader().setSectionResizeMode(0,W.QHeaderView.ResizeMode.Stretch)
         for i in (1,2,3):self.table.horizontalHeader().setSectionResizeMode(i,W.QHeaderView.ResizeMode.ResizeToContents)
-        self.table.currentCellChanged.connect(self.selected);split.addWidget(self.table)
-        bottom=W.QWidget();bl=W.QVBoxLayout(bottom);bl.setContentsMargins(0,0,0,0);bl.setSpacing(3)
+        self.table.setMinimumHeight(55);self.table.currentCellChanged.connect(self.selected);split.addWidget(self.table)
+        bottom=W.QWidget();bl=W.QVBoxLayout(bottom);bl.setContentsMargins(0,0,0,0);bl.setSpacing(4)
         bar=W.QHBoxLayout();bar.setSpacing(3);self.detail=W.QLabel('选择函数或调用查看两侧内容');self.detail.setWordWrap(False);self.detail.setMinimumWidth(0);self.detail.setSizePolicy(W.QSizePolicy.Policy.Ignored,W.QSizePolicy.Policy.Preferred);bar.addWidget(self.detail,1)
         self.jump=W.QPushButton('定位 A');self.jump.setToolTip('在位置比较中查看 A 原始位置');self.jump.clicked.connect(lambda:self.owner.jump_smart(self.current_change,0) if self.current_change else None);bar.addWidget(self.jump);self.jump_b=W.QPushButton('定位 B');self.jump_b.setToolTip('在位置比较中查看 B 原始位置');self.jump_b.clicked.connect(lambda:self.owner.jump_smart(self.current_change,1) if self.current_change else None);bar.addWidget(self.jump_b)
         self.apply_buttons=[]
         for side in range(2):
             btn=W.QPushButton('← A' if side==0 else 'B →');btn.setToolTip('应用配对代码的内容差异，不移动位置；保存前只修改内存');btn.clicked.connect(lambda checked=False,s=side:self.owner.apply_smart(self.current_change,s,self.current_result) if self.current_change and self.current_result else None);bar.addWidget(btn);self.apply_buttons.append(btn)
         bl.addLayout(bar)
-        cols=W.QHBoxLayout();cols.setSpacing(4);self.previews=[]
+        cols=W.QHBoxLayout();cols.setSpacing(5);self.previews=[]
         for side in range(2):
-            column=W.QVBoxLayout();column.setSpacing(2);column.addWidget(W.QLabel('A · 基准' if side==0 else 'B · 目标'));ed=W.QPlainTextEdit();font=G.QFont('Cascadia Mono',10);font.setStyleHint(G.QFont.StyleHint.Monospace);ed.setFont(font);ed.setReadOnly(True);ed.setLineWrapMode(W.QPlainTextEdit.LineWrapMode.NoWrap);column.addWidget(ed,1);cols.addLayout(column,1);self.previews.append(ed)
+            column=W.QVBoxLayout();column.setSpacing(3);label=W.QLabel('A  基准代码' if side==0 else 'B  目标代码');label.setObjectName('previewCaption');column.addWidget(label);ed=PreviewEditor(owner);font=G.QFont('Cascadia Mono',10);font.setStyleHint(G.QFont.StyleHint.Monospace);ed.setFont(font);ed.setReadOnly(True);ed.setLineWrapMode(W.QPlainTextEdit.LineWrapMode.NoWrap);column.addWidget(ed,1);cols.addLayout(column,1);self.previews.append(ed)
             ed.verticalScrollBar().valueChanged.connect(lambda value,s=side:self.sync(s,value))
             ed.horizontalScrollBar().valueChanged.connect(lambda value,s=side:self.sync_horizontal(s,value))
-        bl.addLayout(cols,1);split.addWidget(bottom);split.setSizes([140,350]);split.setStretchFactor(1,1)
+        bl.addLayout(cols,1);split.addWidget(bottom);split.setSizes([115,380]);split.setStretchFactor(0,0);split.setStretchFactor(1,1);split.setChildrenCollapsible(False)
+        self.saved_list_height=115
+    def toggle_pair_list(self):
+        if self.table.isHidden():
+            self.table.show();self.pair_split.setSizes([self.saved_list_height,max(120,self.pair_split.height()-self.saved_list_height)]);self.toggle_list.setText('隐藏列表')
+        else:
+            self.saved_list_height=max(70,self.table.height());self.table.hide();self.toggle_list.setText('显示列表')
     def sync(self,s,value):
         if self._sync:return
         self._sync=True;self.previews[1-s].verticalScrollBar().setValue(value);self._sync=False
@@ -39,6 +48,7 @@ class SmartPanel(W.QWidget):
         self._sync=True;self.previews[1-s].horizontalScrollBar().setValue(value);self._sync=False
     def refresh(self,report):
         self.report=report
+        attach_syntax(self)
         self.current_change=None;self.current_result=None;self.jump.setEnabled(False);self.jump_b.setEnabled(False)
         for b in self.apply_buttons:b.setEnabled(False)
         if report:
@@ -87,6 +97,7 @@ class SmartPanel(W.QWidget):
         else:
             for e in self.previews:e.clear()
             self.detail.setText('当前筛选没有结果。');self.detail.setToolTip(report.note if report else '')
+        self.owner.update_actions() if hasattr(self.owner,'prev_btn') and hasattr(self.owner,'views') and hasattr(self.owner,'edits') else None
     def selected(self,row,*_):
         if not (0<=row<len(self.entries)) or not self.owner.docs:return
         c=self.entries[row];self.current_change=c;self.current_result=None;self.jump.setEnabled(bool(c.left));self.jump_b.setEnabled(bool(c.right));
