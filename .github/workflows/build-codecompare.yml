@@ -1,0 +1,81 @@
+name: Build CodeCompare (Windows)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'CodeCompare/**'
+      - '.github/workflows/build-codecompare.yml'
+permissions:
+  contents: read
+concurrency:
+  group: codecompare-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: CodeCompare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            CodeCompare/requirements.txt
+            CodeCompare/requirements-build.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-build.txt
+      - name: Core tests
+        run: python -m unittest -v test_engine test_smart test_alignment test_rte
+      - name: Qt smoke tests
+        timeout-minutes: 5
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -c "import PySide6, pygments"
+          python -m unittest -v test_qt_smoke
+      - name: Build standalone EXE
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --name CodeCompare --collect-all pygments --add-data "examples;examples" main.py
+      - name: Verify packaged executable
+        timeout-minutes: 5
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path .\dist\CodeCompare.exe).Path -ArgumentList '--smoke-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "EXE smoke test failed: $($p.ExitCode)" }
+          $hash = (Get-FileHash .\dist\CodeCompare.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  CodeCompare.exe" | Set-Content -Encoding ascii .\dist\SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodeCompare-Windows-x64
+          path: |
+            CodeCompare/dist/CodeCompare.exe
+            CodeCompare/dist/SHA256.txt
+          if-no-files-found: error
+          retention-days: 30
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CodeCompare-Windows-x64
+      - name: Publish first RTE release (do not overwrite existing release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: codecompare-rte-2026.12.08
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; new build remains available as an Actions artifact."
+          else
+            gh release create "$TAG" CodeCompare.exe SHA256.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "CodeCompare Qt RTE · 2026.12.08" --notes "Windows x64 single-file executable. Includes RTE call alignment, ignore comments, directory comparison and compact Qt UI. Core and Qt tests plus packaged smoke test passed. Unsigned executable; SHA256 included."
+          fi
